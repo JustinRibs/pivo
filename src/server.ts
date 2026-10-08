@@ -27,7 +27,7 @@ import { RadarrClient, SonarrClient } from './arr.js';
 import { fetchUptimePercent } from './uptime.js';
 import { composeNewsletter } from './email/compose.js';
 import { composeBroadcast } from './email/broadcast.js';
-import { applySubstitutions, buildPreviewUnsubscribeUrl, PREVIEW_TOKEN, runNewsletter, sendComposed, verifySmtp, type SendableRecipient } from './email/send.js';
+import { applySubstitutions, buildPreviewUnsubscribeUrl, personalize, PREVIEW_TOKEN, runNewsletter, sendComposed, verifySmtp, type SendableRecipient } from './email/send.js';
 import { getScheduleStatus, reloadScheduler } from './scheduler.js';
 import type { Settings } from './types.js';
 
@@ -101,10 +101,13 @@ fastify.put<{ Body: Partial<Settings> }>('/api/settings', async (req) => {
     'uptime_enabled',
     'seasonal_theme_enabled',
     'enable_fun_stats',
+    'enable_your_week',
     'enable_ai_captions',
     'ai_write_intro',
     'ai_write_subject',
     'ai_rewrite_summaries',
+    'ai_spotlight',
+    'ai_fun_stat',
     'ai_timeout_ms',
     'ai_daily_call_cap',
     'ai_monthly_token_cap',
@@ -369,7 +372,7 @@ fastify.get('/api/preview', async (_req, reply) => {
       name: 'Alex',
       email: 'preview@example.com'
     };
-    const substituted = applySubstitutions(composed.html, previewCtx);
+    const substituted = applySubstitutions(personalize(composed, undefined, { preview: true }).html, previewCtx);
     const html = inlineCidImages(substituted, composed.attachments);
     reply.header('Content-Type', 'text/html; charset=utf-8').send(html);
   } catch (err: any) {

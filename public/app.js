@@ -16,8 +16,8 @@ const NUMERIC_FIELDS = new Set([
   'greeting_enabled', 'request_enabled',
   'enable_superlatives', 'superlative_count', 'ai_curate_awards',
   'enable_flex_bar', 'uptime_enabled',
-  'seasonal_theme_enabled', 'enable_fun_stats',
-  'enable_ai_captions', 'ai_write_intro', 'ai_write_subject', 'ai_rewrite_summaries', 'ai_timeout_ms',
+  'seasonal_theme_enabled', 'enable_fun_stats', 'enable_your_week',
+  'enable_ai_captions', 'ai_write_intro', 'ai_write_subject', 'ai_rewrite_summaries', 'ai_spotlight', 'ai_fun_stat', 'ai_timeout_ms',
   'ai_daily_call_cap', 'ai_monthly_token_cap', 'ai_max_output_tokens', 'ai_cache_ttl_min'
 ]);
 
@@ -30,12 +30,13 @@ const BOOL_FIELDS = new Set([
   'greeting_enabled', 'request_enabled',
   'enable_superlatives', 'ai_curate_awards',
   'enable_flex_bar', 'uptime_enabled',
-  'seasonal_theme_enabled', 'enable_fun_stats',
-  'enable_ai_captions', 'ai_write_intro', 'ai_write_subject', 'ai_rewrite_summaries'
+  'seasonal_theme_enabled', 'enable_fun_stats', 'enable_your_week',
+  'enable_ai_captions', 'ai_write_intro', 'ai_write_subject', 'ai_rewrite_summaries', 'ai_spotlight', 'ai_fun_stat'
 ]);
 
 // Labels + canonical order for the drag-to-reorder section list.
 const SECTION_LABELS = {
+  your_week: 'Your week (personal)',
   flex_bar: 'State of the server',
   superlatives: 'Server Wrapped awards',
   stats: 'Watch stats',
@@ -49,7 +50,7 @@ const SECTION_LABELS = {
   upcoming_shows: 'Coming soon · TV'
 };
 const DEFAULT_SECTION_ORDER = [
-  'flex_bar', 'stats', 'superlatives', 'top_movies', 'top_tv', 'top_users',
+  'your_week', 'flex_bar', 'stats', 'superlatives', 'top_movies', 'top_tv', 'top_users',
   'recent_movies', 'recent_tv', 'recent_music',
   'upcoming_movies', 'upcoming_shows'
 ];

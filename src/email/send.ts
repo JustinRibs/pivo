@@ -1,6 +1,7 @@
 import nodemailer, { type Transporter } from 'nodemailer';
 import { getSettings, listActiveRecipients, logSend } from '../db.js';
 import { composeNewsletter } from './compose.js';
+import { YOUR_WEEK_MARKER, YOUR_WEEK_TEXT_MARKER } from './template.js';
 import type { ComposedNewsletter, Recipient, Settings } from '../types.js';
 
 export const PREVIEW_TOKEN = '__preview__';
@@ -66,6 +67,25 @@ export async function verifySmtp(s: Settings): Promise<{ ok: boolean; message: s
   }
 }
 
+/**
+ * Swap the Your Week marker for this recipient's card, or remove it when they
+ * have no Plex account. `preview` falls back to the sample card so the admin
+ * can see the section without being a matched recipient.
+ */
+export function personalize(
+  composed: ComposedNewsletter,
+  email: string | undefined,
+  opts: { preview?: boolean } = {}
+): { html: string; text: string } {
+  const key = (email || '').trim().toLowerCase();
+  const card = composed.personal?.byEmail[key] ?? (opts.preview ? composed.personal?.sample : undefined);
+  return {
+    html: composed.html.replace(YOUR_WEEK_MARKER, card?.html ?? ''),
+    // The text marker sits on its own line; drop the line entirely when unused.
+    text: composed.text.replace(`${YOUR_WEEK_TEXT_MARKER}\n`, card ? `${card.text}\n\n` : '')
+  };
+}
+
 export interface SendableRecipient {
   email: string;
   name?: string;
@@ -98,8 +118,9 @@ export async function sendComposed(
       email: r.email
     };
     const subject = applySubstitutions(composed.subject, subCtx);
-    const html = applySubstitutions(composed.html, subCtx);
-    const text = applySubstitutions(composed.text, subCtx);
+    const personal = personalize(composed, r.email);
+    const html = applySubstitutions(personal.html, subCtx);
+    const text = applySubstitutions(personal.text, subCtx);
 
     const headers: Record<string, string> = {};
     if (realUnsubUrl) {

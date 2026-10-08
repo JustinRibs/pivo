@@ -44,6 +44,14 @@ export interface AiContext {
   newMovies?: number;
   newShows?: number;
   newMusic?: number;
+  /**
+   * Exact watch time in hours, for the fun stat. Only set when the AI fun stat
+   * is on — the model never sees it as text to repeat, only as context, and
+   * the number in the caption is computed from it in code.
+   */
+  watchHours?: number;
+  /** Runtimes of this edition's new movies, keyed like `AiSummaryItem.id`. */
+  runtimes?: { id: string; title: string; minutes: number }[];
 }
 
 /**
@@ -72,8 +80,21 @@ export interface AwardCandidate extends Superlative {
 }
 
 export interface AiPolish {
+  /** Masthead headline, when `ai_write_intro` is on. */
+  headline?: string;
   /** Short opener for the header, when `ai_write_intro` is on. */
   intro?: string;
+  /**
+   * The new movie the model chose to feature, by `AiSummaryItem.id`, with a
+   * one-line pitch drawn from its synopsis. Only set when `ai_spotlight` is on
+   * and the id is one we offered.
+   */
+  spotlight?: { id: string; reason: string };
+  /**
+   * Watch-time comparison caption, with the count already computed in code.
+   * Only set when `ai_fun_stat` is on and the response produced a sane number.
+   */
+  funStat?: string;
   /** Email subject line, when `ai_write_subject` is on. */
   subject?: string;
   /** Inbox preview text shown next to the subject, when `ai_write_subject` is on. */
@@ -87,6 +108,13 @@ export interface AiPolish {
 /** Caption/intro ceilings. Anything longer is dropped in favour of the original. */
 const MAX_DETAIL = 140;
 const MAX_INTRO = 420;
+/** Set in a large serif across the masthead — two lines at most. */
+const MAX_HEADLINE = 60;
+const MAX_SPOTLIGHT_REASON = 160;
+const MAX_FUN_STAT = 140;
+/** The model's own unit (a flight, a lap) must be a plausible length of time. */
+const FUN_UNIT_MIN_HOURS = 0.01;
+const FUN_UNIT_MAX_HOURS = 24 * 365 * 10;
 /** Long subjects get truncated by the client anyway; keep it inbox-safe. */
 const MAX_SUBJECT = 78;
 const MAX_PREHEADER = 140;
@@ -155,7 +183,8 @@ Hard rules:
 - Plain text only. No emoji, no markdown, no HTML, no quotation marks around the whole line.
 - Vary the sentence shapes. Do not start every caption the same way.
 - When you are naming awards, name them properly. Invent the category, do not fall back on generic labels, and let the name be as specific and strange as what actually happened. A name that could apply to any week is a wasted one.
-- When rewriting a synopsis, work only from the synopsis text you were given. Do not use anything you happen to know about the title, and do not add plot, cast, or opinion that is not in that text. If a synopsis is too thin to compress, return it close to as-is rather than filling the gap.
+- When writing a headline, make it about something specific in the facts — a title, a winner, a number. Sentence case, no trailing period, no colon-subtitle.
+- When rewriting a synopsis or pitching a spotlight pick, work only from the synopsis text you were given. Do not use anything you happen to know about the title, and do not add plot, cast, or opinion that is not in that text. If a synopsis is too thin to compress, return it close to as-is rather than filling the gap.
 
 Respond with JSON only, no prose before or after.`;
 
@@ -186,6 +215,11 @@ export async function polishNewsletter(
 
   const wantIntro = !!settings.ai_write_intro;
   const wantSubject = !!settings.ai_write_subject;
+  // The spotlight is chosen among movies only — it's the poster at the top of
+  // New Movies — and needs at least two to be a choice worth a model's opinion.
+  const spotlightPool = settings.ai_spotlight ? (opts.items ?? []).filter((i) => i.kind === 'movie') : [];
+  const wantSpotlight = spotlightPool.length >= 2;
+  const wantFunStat = !!settings.ai_fun_stat && (ctx.watchHours ?? 0) > 0;
 
   // Curating means the model sees the whole bench and picks the lineup; without
   // it, it only sees the lineup code already picked and just rewords captions.
@@ -194,13 +228,25 @@ export async function polishNewsletter(
   const awardLimit = Math.max(1, Math.round(opts.awardLimit ?? awards.length ?? 1));
   const described = curating ? bench.slice(0, MAX_CANDIDATES) : awards.slice(0, MAX_AWARDS);
   const items = settings.ai_rewrite_summaries ? (opts.items ?? []).slice(0, MAX_SUMMARY_ITEMS) : [];
-  if (described.length === 0 && items.length === 0 && !wantIntro && !wantSubject) return nothing;
+  // The spotlight needs synopses even when blurb rewriting is off, so the
+  // movie items ride along in the prompt either way.
+  const promptItems = items.length > 0 ? items : wantSpotlight ? spotlightPool.slice(0, MAX_SUMMARY_ITEMS) : [];
+  if (described.length === 0 && promptItems.length === 0 && !wantIntro && !wantSubject && !wantFunStat) return nothing;
 
   const source = opts.source ?? 'send';
   const provider = providerOf(settings);
   const model = settings.ai_model;
   const maxOutputTokens = outputCeiling(settings);
-  const user = buildUserPrompt(settings, described, ctx, { wantIntro, wantSubject, items, curating, awardLimit });
+  const user = buildUserPrompt(settings, described, ctx, {
+    wantIntro,
+    wantSubject,
+    wantSpotlight,
+    wantFunStat,
+    items: promptItems,
+    rewriteSummaries: items.length > 0,
+    curating,
+    awardLimit
+  });
   const hash = requestHash(settings, provider, SYSTEM_PROMPT, user, maxOutputTokens);
 
   let raw: string;
@@ -245,12 +291,63 @@ export async function polishNewsletter(
     return nothing;
   }
   return {
+    headline: wantIntro ? cleanHeadline(parsed.headline) : undefined,
     intro: wantIntro ? clean(parsed.intro, MAX_INTRO) : undefined,
+    spotlight: wantSpotlight ? mergeSpotlight(promptItems, parsed.spotlight) : undefined,
+    funStat: wantFunStat ? buildFunStat(parsed.fun_stat, ctx) : undefined,
     subject: wantSubject ? clean(parsed.subject, MAX_SUBJECT) : undefined,
     preheader: wantSubject ? clean(parsed.preheader, MAX_PREHEADER) : undefined,
     awards: mergeAwards(described, awards, parsed.awards, { curating, awardLimit }),
     summaries: items.length > 0 ? mergeSummaries(items, parsed.summaries) : {}
   };
+}
+
+/** Headlines are display type — a trailing period or wrapping quotes look wrong at 40px. */
+function cleanHeadline(value: unknown): string | undefined {
+  const s = clean(value, MAX_HEADLINE);
+  return s?.replace(/[.\s]+$/, '') || undefined;
+}
+
+/**
+ * Turn the model's fun-stat answer into a caption. The model supplies the
+ * comparison and the length of one unit — either a new movie's id, whose
+ * runtime we already know exactly, or a real-world duration in hours — and
+ * code does the division. That keeps the one number in the caption computed
+ * from Tautulli rather than written by the model, which is the line this
+ * module never crosses. Anything implausible falls back to the templated stat.
+ */
+function buildFunStat(value: unknown, ctx: AiContext): string | undefined {
+  if (!value || typeof value !== 'object' || !ctx.watchHours) return undefined;
+  const v = value as Record<string, unknown>;
+  const template = typeof v.template === 'string' ? v.template.replace(/\s+/g, ' ').trim() : '';
+  // Exactly one slot, and no other digits — the computed count is the only number.
+  if (template.split('{n}').length !== 2 || /\d/.test(template.replace('{n}', ''))) return undefined;
+
+  let unitHours: number | undefined;
+  if (typeof v.movie === 'string') {
+    const runtime = ctx.runtimes?.find((r) => r.id === v.movie);
+    if (runtime) unitHours = runtime.minutes / 60;
+  } else {
+    const h = Number(v.unit_hours);
+    if (Number.isFinite(h) && h >= FUN_UNIT_MIN_HOURS && h <= FUN_UNIT_MAX_HOURS) unitHours = h;
+  }
+  if (!unitHours) return undefined;
+
+  const n = ctx.watchHours / unitHours;
+  // "0.3 flights" isn't a joke, and six-digit counts mean the unit was nonsense.
+  if (n < 1 || n > 100_000) return undefined;
+  const count = n >= 10 ? Math.round(n).toLocaleString('en-US') : String(Math.round(n * 10) / 10);
+  return clean(template.replace('{n}', count), MAX_FUN_STAT);
+}
+
+/** Accept the spotlight only if it names a movie we offered. */
+function mergeSpotlight(items: AiSummaryItem[], value: unknown): AiPolish['spotlight'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const id = (value as any).id;
+  const reason = clean((value as any).reason, MAX_SPOTLIGHT_REASON);
+  if (typeof id !== 'string' || !reason) return undefined;
+  if (!items.some((i) => i.id === id && i.kind === 'movie')) return undefined;
+  return { id, reason };
 }
 
 /**
@@ -338,9 +435,19 @@ function buildUserPrompt(
   settings: Settings,
   awards: (Superlative & { note?: string })[],
   ctx: AiContext,
-  want: { wantIntro: boolean; wantSubject: boolean; items: AiSummaryItem[]; curating: boolean; awardLimit: number }
+  want: {
+    wantIntro: boolean;
+    wantSubject: boolean;
+    wantSpotlight: boolean;
+    wantFunStat: boolean;
+    items: AiSummaryItem[];
+    /** False when items are only present so the model can choose a spotlight. */
+    rewriteSummaries: boolean;
+    curating: boolean;
+    awardLimit: number;
+  }
 ): string {
-  const { wantIntro, wantSubject, items, curating, awardLimit } = want;
+  const { wantIntro, wantSubject, wantSpotlight, wantFunStat, items, rewriteSummaries, curating, awardLimit } = want;
   const added = [
     ctx.newMovies !== undefined ? `${ctx.newMovies} movie(s)` : '',
     ctx.newShows !== undefined ? `${ctx.newShows} show(s)` : '',
@@ -392,9 +499,11 @@ function buildUserPrompt(
       )
       .join('\n');
     parts.push(
-      `Newly added items. Compress each synopsis below into one punchy line that makes someone want to press play. ` +
-        `Use ONLY what the synopsis says — no plot, cast, rating or trivia from your own knowledge, and no spoilers beyond what is already there. ` +
-        `Do not repeat the title in the line (it is displayed above). Max ${MAX_SUMMARY} characters each, and it must be a complete sentence, not a truncation.\n${itemLines}`
+      rewriteSummaries
+        ? `Newly added items. Compress each synopsis below into one punchy line that makes someone want to press play. ` +
+            `Use ONLY what the synopsis says — no plot, cast, rating or trivia from your own knowledge, and no spoilers beyond what is already there. ` +
+            `Do not repeat the title in the line (it is displayed above). Max ${MAX_SUMMARY} characters each, and it must be a complete sentence, not a truncation.\n${itemLines}`
+        : `Newly added items, for choosing the spotlight only — do not rewrite them.\n${itemLines}`
     );
   }
 
@@ -409,6 +518,9 @@ function buildUserPrompt(
   }
   if (wantIntro) {
     shape.push(
+      `  "headline": "A magazine-cover headline for this edition, built on its single most interesting fact. Max ${MAX_HEADLINE} characters, sentence case, no trailing period."`
+    );
+    shape.push(
       `  "intro": "2-3 sentences opening the newsletter, summarising the period using only the facts above. Max ${MAX_INTRO} characters."`
     );
   }
@@ -419,7 +531,27 @@ function buildUserPrompt(
         : `  "awards": [{ "id": "<exact id from the list>", "detail": "<rewritten caption>" }]`
     );
   }
-  if (items.length > 0) {
+  if (wantSpotlight) {
+    shape.push(
+      `  "spotlight": { "id": "<exact id of one [movie] item>", "reason": "One sentence on why this is the one to watch first, drawn only from its synopsis. Do not name the title. Max ${MAX_SPOTLIGHT_REASON} characters." }`
+    );
+  }
+  if (wantFunStat) {
+    const runtimeLines = (ctx.runtimes ?? []).map((r) => `${r.id} "${r.title}" runs ${r.minutes} min`).join('; ');
+    parts.push(
+      `Fun stat. Write one playful comparison for the total watch time — what else everyone could have done with it. ` +
+        `Do NOT do any arithmetic and do NOT write the count: put the literal placeholder {n} where the number goes, and code fills it in. ` +
+        (runtimeLines
+          ? `Prefer measuring in one of this week's new movies (${runtimeLines}) by giving its id as "movie". `
+          : '') +
+        `Otherwise pick a real-world activity and give the length of ONE of it in hours as "unit_hours" (a flight, a marathon, a trip around something). ` +
+        `The template must contain no digits other than {n}, read naturally for any count of 1 or more, and be max ${MAX_FUN_STAT - 10} characters. Avoid the obvious ones (the ISS, Titanic, Lord of the Rings).`
+    );
+    shape.push(
+      `  "fun_stat": { "template": "<clause with {n}>", ${runtimeLines ? `"movie": "<movie id>" OR ` : ''}"unit_hours": <hours in one unit> }`
+    );
+  }
+  if (items.length > 0 && rewriteSummaries) {
     shape.push(`  "summaries": [{ "id": "<exact id from the item list>", "text": "<rewritten line>" }]`);
   }
   parts.push(`Respond with exactly this JSON shape:\n{\n${shape.join(',\n')}\n}`);
@@ -527,7 +659,7 @@ function clean(value: unknown, max: number): string | undefined {
  */
 function parseJsonResponse(
   raw: string
-): { intro?: unknown; subject?: unknown; preheader?: unknown; awards?: unknown; summaries?: unknown } | null {
+): { headline?: unknown; intro?: unknown; spotlight?: unknown; fun_stat?: unknown; subject?: unknown; preheader?: unknown; awards?: unknown; summaries?: unknown } | null {
   const text = raw.replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim();
   const candidates = [text];
 

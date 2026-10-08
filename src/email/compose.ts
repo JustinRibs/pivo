@@ -9,7 +9,7 @@ import { UPLOADS_DIR } from '../config.js';
 import { listRecipients, lookupCloudinaryUrl } from '../db.js';
 import { buildPublicId, cloudinaryConfigFromSettings, uploadImageBuffer, type CloudinaryConfig } from '../cloudinary.js';
 import type { ComposedNewsletter, HistoryRow, RecentlyAddedItem, Settings, UsersTableRow } from '../types.js';
-import { buildMjml, UNSUBSCRIBE_PLACEHOLDER, type FlexStats, type RenderedItem, type RenderedShow, type RenderedStatRow, type RenderedUpcomingMovie, type RenderedUpcomingShow, type Superlative, type TemplateData } from './template.js';
+import { buildMjml, describeArrivals, renderYourWeek, UNSUBSCRIBE_PLACEHOLDER, YOUR_WEEK_TEXT_MARKER, type YourWeekStats, type FlexStats, type RenderedItem, type RenderedShow, type RenderedStatRow, type RenderedUpcomingMovie, type RenderedUpcomingShow, type Superlative, type TemplateData } from './template.js';
 
 interface Attachment {
   filename: string;
@@ -35,6 +35,10 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
   // Built lazily (and once) — only the viewer/award sections need it.
   let userNamesPromise: Promise<UserNameResolver> | undefined;
   const userNames = () => (userNamesPromise ??= buildUserNameResolver(tautulli));
+  // The awards and the Your Week cards read the same window of history.
+  let historyPromise: Promise<HistoryRow[]> | undefined;
+  const history = () =>
+    (historyPromise ??= tautulli.getHistory({ afterDays: settings.stats_window_days, length: 2000 }));
 
   function attachAsCid(filenameHint: string, bytes: Buffer, contentType: string): string {
     const cid = nextCid();
@@ -186,6 +190,10 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
 
   // --- Recently Added -------------------------------------------------------
   const movies: RenderedItem[] = [];
+  // Kept beside each rendered movie so the spotlight can be re-fetched at a
+  // larger size, and so the model can pick one from its synopsis even when
+  // summaries are hidden in the email.
+  const movieSource = new Map<RenderedItem, { thumb?: string; ratingKey: string; synopsis?: string; runtimeMin?: number }>();
   const shows: RenderedShow[] = [];
   const music: RenderedItem[] = [];
 
@@ -198,12 +206,20 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
     const movieItems = all.filter((i) => i.media_type === 'movie').slice(0, settings.recently_added_count);
     for (const m of movieItems) {
       const posterSrc = m.thumb ? await resolveImage(m.thumb, `movie-${m.rating_key}`, 200) : undefined;
-      movies.push({
+      const rendered: RenderedItem = {
         title: m.title,
         year: m.year ? String(m.year) : undefined,
         summary: settings.show_summaries ? m.summary : undefined,
         posterSrc,
         metaParts: buildItemMeta(m)
+      };
+      movies.push(rendered);
+      const runtimeMin = Math.round(Number(m.duration) / 60_000);
+      movieSource.set(rendered, {
+        thumb: m.thumb,
+        ratingKey: String(m.rating_key),
+        synopsis: m.summary?.trim() || undefined,
+        runtimeMin: runtimeMin > 0 ? runtimeMin : undefined
       });
     }
   }
@@ -346,7 +362,7 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
   if (settings.enable_superlatives) {
     try {
       const [rows, usersTable, names] = await Promise.all([
-        tautulli.getHistory({ afterDays: settings.stats_window_days, length: 2000 }),
+        history(),
         tautulli.getUsersTable(),
         userNames()
       ]);
@@ -356,6 +372,39 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
       if (picked.length > 0) superlatives = picked;
     } catch (err) {
       console.warn('Failed to compute superlatives:', err);
+    }
+  }
+
+  // --- Your Week (per recipient) --------------------------------------------
+  // One card per Plex user with an email. Rendered here, swapped in by
+  // send.ts per recipient — the shared email only carries a marker.
+  let personal: ComposedNewsletter['personal'];
+  if (settings.enable_your_week) {
+    try {
+      const [rows, users] = await Promise.all([history(), tautulli.getUsers()]);
+      const accent = (settings.seasonal_theme_enabled ? seasonalTheme(new Date())?.accent : undefined) || settings.brand_accent || '#e5a00d';
+      const epCount = shows.reduce((n, s) => n + s.episodes.length, 0);
+      const waiting = describeArrivals(movies.length, epCount, music.length) || undefined;
+      const statsByUser = computeYourWeek(rows, settings.stats_window_days);
+
+      const byEmail: Record<string, { html: string; text: string }> = {};
+      for (const u of users) {
+        const email = (u.email || '').trim().toLowerCase();
+        if (!email || u.user_id == null) continue;
+        byEmail[email] = renderYourWeek(statsByUser.get(Number(u.user_id)), {
+          accent,
+          windowDays: settings.stats_window_days,
+          waiting
+        });
+      }
+      // The preview has no real recipient, so it shows the top viewer's card.
+      const top = [...statsByUser.entries()].sort((a, b) => a[1].rank - b[1].rank)[0];
+      const sample = top
+        ? renderYourWeek(top[1], { accent, windowDays: settings.stats_window_days, waiting })
+        : undefined;
+      personal = { byEmail, sample };
+    } catch (err) {
+      console.warn('Failed to build Your Week cards:', err);
     }
   }
 
@@ -372,7 +421,7 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
   // --- Seasonal theme + fun stat --------------------------------------------
   const now = new Date();
   const season = settings.seasonal_theme_enabled ? seasonalTheme(now) : null;
-  const funStat = settings.enable_fun_stats && totalWatchSec > 0 ? funStatCaption(totalWatchSec, now) : undefined;
+  let funStat = settings.enable_fun_stats && totalWatchSec > 0 ? funStatCaption(totalWatchSec, now) : undefined;
 
   // Optional logo. Hosted on Cloudinary when configured, otherwise CID-attached.
   let logoSrc: string | undefined;
@@ -417,23 +466,31 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
   // only already-computed facts — including, for blurbs, the synopsis Plex
   // already gave us — and `polishNewsletter` swallows its own errors, so this
   // can never block or corrupt a send.
+  let aiHeadline: string | undefined;
   let aiIntro: string | undefined;
+  let spotlightReason: string | undefined;
   let aiSubject: string | undefined;
   let aiPreheader: string | undefined;
   if (settings.enable_ai_captions) {
     // Only movies and albums carry a synopsis; TV episodes omit theirs by
     // design. Items keep a reference so the rewrite can be merged back in place.
-    const summaryTargets: { id: string; item: RenderedItem }[] = [];
+    // The spotlight reads each movie's synopsis even when the email hides it.
+    const summaryTargets: { id: string; item: RenderedItem; synopsis: string }[] = [];
     if (settings.ai_rewrite_summaries) {
-      movies.forEach((m, i) => { if (m.summary?.trim()) summaryTargets.push({ id: `m${i + 1}`, item: m }); });
-      music.forEach((a, i) => { if (a.summary?.trim()) summaryTargets.push({ id: `a${i + 1}`, item: a }); });
+      movies.forEach((m, i) => { if (m.summary?.trim()) summaryTargets.push({ id: `m${i + 1}`, item: m, synopsis: m.summary.trim() }); });
+      music.forEach((a, i) => { if (a.summary?.trim()) summaryTargets.push({ id: `a${i + 1}`, item: a, synopsis: a.summary.trim() }); });
+    } else if (settings.ai_spotlight) {
+      movies.forEach((m, i) => {
+        const synopsis = movieSource.get(m)?.synopsis;
+        if (synopsis) summaryTargets.push({ id: `m${i + 1}`, item: m, synopsis });
+      });
     }
-    const items: AiSummaryItem[] = summaryTargets.map(({ id, item }) => ({
+    const items: AiSummaryItem[] = summaryTargets.map(({ id, item, synopsis }) => ({
       id,
       kind: id.startsWith('m') ? 'movie' : 'album',
       title: item.title,
       year: item.year,
-      summary: item.summary!.trim()
+      summary: synopsis
     }));
 
     const polished = await polishNewsletter(
@@ -448,7 +505,13 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
         // replace the recently-added block entirely.
         newMovies: showRecent && settings.include_movies ? movies.length : undefined,
         newShows: showRecent && settings.include_tv ? shows.length : undefined,
-        newMusic: showRecent && settings.include_music ? music.length : undefined
+        newMusic: showRecent && settings.include_music ? music.length : undefined,
+        // Only handed over when there's a templated stat for the model to replace.
+        watchHours: funStat && settings.ai_fun_stat ? totalWatchSec / 3600 : undefined,
+        runtimes: movies.flatMap((m, i) => {
+          const minutes = movieSource.get(m)?.runtimeMin;
+          return minutes ? [{ id: `m${i + 1}`, title: m.title, minutes }] : [];
+        })
       },
       {
         source: opts.aiSource ?? 'send',
@@ -458,6 +521,8 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
       }
     );
     if (polished.awards.length > 0) superlatives = polished.awards;
+    aiHeadline = polished.headline;
+    if (polished.funStat) funStat = polished.funStat;
     aiIntro = polished.intro;
     aiSubject = polished.subject;
     aiPreheader = polished.preheader;
@@ -465,6 +530,29 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
     for (const { id, item } of summaryTargets) {
       const rewritten = polished.summaries[id];
       if (rewritten) item.summary = rewritten;
+    }
+    // The template always features movies[0], so the pick moves to the front.
+    const pick = polished.spotlight && summaryTargets.find((s) => s.id === polished.spotlight!.id)?.item;
+    if (pick) {
+      movies.splice(movies.indexOf(pick), 1);
+      movies.unshift(pick);
+      spotlightReason = polished.spotlight!.reason;
+    }
+  }
+
+  // The spotlight poster renders at ~2x the list size; fetch it sharp enough
+  // for a retina screen. One extra image, and a fallback to the small one.
+  const lead = movies[0] && movieSource.get(movies[0]);
+  if (lead?.thumb && movies[0].posterSrc) {
+    const sharp = await resolveImage(lead.thumb, `movie-${lead.ratingKey}-lg`, 400);
+    if (sharp) {
+      // An unreferenced inline attachment shows up as a stray file in some clients.
+      const old = movies[0].posterSrc;
+      if (old.startsWith('cid:')) {
+        const idx = attachments.findIndex((a) => `cid:${a.cid}` === old);
+        if (idx !== -1) attachments.splice(idx, 1);
+      }
+      movies[0].posterSrc = sharp;
     }
   }
 
@@ -483,13 +571,16 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
     superlatives,
     flex,
     funStat,
+    aiHeadline,
     aiIntro,
+    spotlightReason,
     aiPreheader,
     accentOverride: season?.accent,
     seasonalEmoji: season?.emoji,
     generatedDate,
     logoSrc,
-    includeUnsubscribe
+    includeUnsubscribe,
+    yourWeek: !!personal
   };
 
   const mjml = buildMjml(tplData);
@@ -506,7 +597,7 @@ export async function composeNewsletter(settings: Settings, opts: ComposeOptions
     aiSubject || (settings.newsletter_subject || 'New on Plex').replace(/\{\{date\}\}/g, generatedDate);
   const text = buildPlainText(tplData);
 
-  return { subject, html: result.html, text, attachments };
+  return { subject, html: result.html, text, attachments, personal };
 }
 
 function pad2(n: number): string {
@@ -596,6 +687,55 @@ async function buildUserNameResolver(tautulli: TautulliClient): Promise<UserName
     const mapped = userId == null ? undefined : byId.get(Number(userId));
     return (mapped || (fallback || '').trim() || (userId != null ? `User ${userId}` : 'Someone')).trim();
   };
+}
+
+/**
+ * Per-user numbers for the Your Week cards, keyed by Plex user id. Only users
+ * who played something appear; rank is by plays, and ties share a rank.
+ */
+function computeYourWeek(rows: HistoryRow[], windowDays: number): Map<number, YourWeekStats> {
+  const acc = new Map<number, { plays: number; seconds: number; titles: Map<string, number>; days: Set<string> }>();
+  for (const r of rows) {
+    if (r.user_id == null) continue;
+    const id = Number(r.user_id);
+    let a = acc.get(id);
+    if (!a) acc.set(id, (a = { plays: 0, seconds: 0, titles: new Map(), days: new Set() }));
+    a.plays += 1;
+    a.seconds += Number(r.duration) || 0;
+    // Episodes and tracks count toward their show or artist, not the episode.
+    const title = (r.media_type === 'episode' || r.media_type === 'track' ? r.grandparent_title : r.title) || r.full_title;
+    if (title) a.titles.set(title, (a.titles.get(title) ?? 0) + 1);
+    const when = Number(r.date || r.started);
+    if (when) a.days.add(new Date(when * 1000).toDateString());
+  }
+
+  const totalPlays = [...acc.values()].reduce((n, a) => n + a.plays, 0);
+  const out = new Map<number, YourWeekStats>();
+  for (const [id, a] of acc) {
+    const [topTitle, topPlays] = [...a.titles.entries()].sort((x, y) => y[1] - x[1])[0] ?? [];
+    out.set(id, {
+      windowDays,
+      plays: a.plays,
+      watched: compactDuration(a.seconds),
+      rank: 1 + [...acc.values()].filter((o) => o.plays > a.plays).length,
+      activeViewers: acc.size,
+      topTitle,
+      topPlays,
+      daysActive: Math.min(a.days.size, windowDays),
+      sharePct: totalPlays ? Math.round((a.plays / totalPlays) * 100) : 0
+    });
+  }
+  return out;
+}
+
+/** "2h 45m" / "1d 3h" — sized for a stat tile, where "2 hrs 45 mins" won't fit on a phone. */
+function compactDuration(totalSec: number): string {
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  if (d) return h ? `${d}d ${h}h` : `${d}d`;
+  if (h) return m ? `${h}h ${m}m` : `${h}h`;
+  return `${Math.max(m, 1)}m`;
 }
 
 function historyUserName(r: HistoryRow, names: UserNameResolver): string {
@@ -1081,9 +1221,16 @@ function buildPlainText(d: TemplateData): string {
   lines.push(d.settings.brand_name);
   lines.push(d.generatedDate);
   lines.push('');
+  if (d.aiHeadline) {
+    lines.push(d.aiHeadline);
+    lines.push('');
+  }
   if (d.aiIntro) {
     lines.push(d.aiIntro);
     lines.push('');
+  }
+  if (d.yourWeek) {
+    lines.push(YOUR_WEEK_TEXT_MARKER);
   }
   if (d.flex && (d.flex.movies != null || d.flex.shows != null || d.flex.storageTb != null || d.flex.addedThisPeriod != null || d.flex.uptimePct != null)) {
     const parts: string[] = [];
@@ -1125,7 +1272,10 @@ function buildPlainText(d: TemplateData): string {
   }
   if (d.movies.length) {
     lines.push(`NEW MOVIES (${d.movies.length})`);
-    for (const m of d.movies) lines.push(`• ${m.title}${m.year ? ` (${m.year})` : ''}`);
+    d.movies.forEach((m, i) => {
+      lines.push(`• ${m.title}${m.year ? ` (${m.year})` : ''}${i === 0 ? ' — Spotlight' : ''}`);
+      if (i === 0 && d.spotlightReason) lines.push(`    ${d.spotlightReason}`);
+    });
     lines.push('');
   }
   if (d.shows.length) {

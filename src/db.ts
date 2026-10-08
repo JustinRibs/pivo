@@ -106,7 +106,7 @@ const DEFAULTS: Settings = {
   brand_footer_html: 'You’re receiving this because you have access to my Plex server.',
 
   greeting_enabled: 0,
-  greeting_text: 'Welcome back, {{first_name}}',
+  greeting_text: 'Welcome back, {{name}}',
 
   request_enabled: 0,
   request_url: '',
@@ -134,6 +134,8 @@ const DEFAULTS: Settings = {
   ai_reasoning_effort: 'none',
   ai_write_subject: 0,
   ai_rewrite_summaries: 0,
+  ai_spotlight: 0,
+  ai_fun_stat: 0,
   ai_daily_call_cap: 25,
   ai_monthly_token_cap: 250000,
   ai_max_output_tokens: 700,
@@ -147,6 +149,7 @@ const DEFAULTS: Settings = {
   seasonal_theme_enabled: 0,
 
   enable_fun_stats: 0,
+  enable_your_week: 0,
 
   recently_added_count: 8,
   include_movies: 1,

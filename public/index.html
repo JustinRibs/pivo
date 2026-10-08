@@ -193,7 +193,7 @@
 
               <div class="row">
                 <label>Header (HTML allowed)
-                  <textarea data-field="brand_header_html" rows="3" placeholder="Hey {{first_name}}, here's what's new this week."></textarea>
+                  <textarea data-field="brand_header_html" rows="3" placeholder="Hey {{name}}, here's what's new this week."></textarea>
                 </label>
                 <label>Footer (HTML allowed)
                   <textarea data-field="brand_footer_html" rows="3" placeholder="You're receiving this because you have access to my Plex server."></textarea>
@@ -215,7 +215,7 @@
               </div>
               <div class="row single">
                 <label>Greeting text
-                  <input data-field="greeting_text" type="text" placeholder="Welcome back, {{first_name}}" />
+                  <input data-field="greeting_text" type="text" placeholder="Welcome back, {{name}}" />
                 </label>
               </div>
               <p class="hint">Rendered prominently under the logo, personalized per recipient. Supports the same placeholders as above.</p>
@@ -313,6 +313,17 @@
                 </label>
               </div>
               <div class="row">
+                <label class="checkbox">
+                  <input data-field="enable_your_week" type="checkbox" />
+                  <span>Your Week — a personal card for each recipient</span>
+                </label>
+              </div>
+              <p class="hint">
+                Each recipient gets their own plays, watch time, rank among viewers, and most-played title. Recipients are matched
+                to Plex accounts by email address, so anyone on the list without Plex access simply doesn't get the section. Someone
+                with access who watched nothing gets a gentle nudge instead of a row of zeros. The preview shows the top viewer's card.
+              </p>
+              <div class="row">
                 <label>Awards to show
                   <input data-field="superlative_count" type="number" min="1" max="8" placeholder="4" />
                 </label>
@@ -381,7 +392,7 @@
                 </label>
                 <label class="checkbox">
                   <input data-field="ai_write_intro" type="checkbox" />
-                  <span>Also write a short intro above the newsletter</span>
+                  <span>Also write the headline and a short intro</span>
                 </label>
               </div>
               <div class="row">
@@ -399,12 +410,32 @@
                   <input data-field="ai_curate_awards" type="checkbox" />
                   <span>Let the model pick and name the awards</span>
                 </label>
+                <label class="checkbox">
+                  <input data-field="ai_spotlight" type="checkbox" />
+                  <span>Let the model choose the Spotlight movie and pitch it</span>
+                </label>
+              </div>
+              <div class="row">
+                <label class="checkbox">
+                  <input data-field="ai_fun_stat" type="checkbox" />
+                  <span>Let the model write the fun watch-time stat</span>
+                </label>
               </div>
               <p class="hint">
                 Hands the model the whole bench of qualifying awards and lets it choose which ones run this week, in what order,
                 and what to call them — inventing the category name and picking the emoji. The winner and the number are still
                 computed in code and cannot be changed by the model, so a renamed award always belongs to the right person.
                 Expect the section to look different week to week; that's the point.
+              </p>
+              <p class="hint">
+                The Spotlight is the large card that leads New Movies. Without the model it features the newest arrival; with it,
+                the model reads each new movie's Plex synopsis, picks the one most worth a first watch, and adds a one-line pitch
+                drawn only from that synopsis. Works even with summaries hidden, and needs at least two new movies to be a choice.
+              </p>
+              <p class="hint">
+                The fun stat swaps the six built-in comparisons for a fresh one each edition — often measured in one of that
+                week's new movies. The model only chooses the comparison; the count is calculated from your real watch time, so
+                it can't get the math wrong. Needs <strong>Fun stats</strong> on in the Content page.
               </p>
               <p class="hint">
                 The subject is otherwise a fixed template and the inbox preview line never changes at all, so every edition looks
@@ -761,7 +792,7 @@
                   <input data-field="schedule_cron" type="text" placeholder="0 9 * * 0" />
                 </label>
                 <label>Email subject
-                  <input data-field="newsletter_subject" type="text" placeholder="Hey {{first_name}}, new on Plex — {{date}}" />
+                  <input data-field="newsletter_subject" type="text" placeholder="Hey {{name}}, new on Plex — {{date}}" />
                 </label>
               </div>
               <div class="presets">

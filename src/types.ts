@@ -55,12 +55,17 @@ export interface Settings {
 
   // Absurd unit conversions — a playful caption under the watch-time stats.
   enable_fun_stats: number;    // 0/1
+  /**
+   * A personal card per recipient — their plays, watch time and rank. Matched
+   * to Plex by email; recipients with no Plex account don't get the section.
+   */
+  enable_your_week: number;    // 0/1
 
   // AI-written copy. The model only rephrases already-computed facts — it
   // rewrites award captions and (optionally) the intro, and never sees raw
   // watch history. Any failure falls back to the templated wording.
   enable_ai_captions: number;  // 0/1
-  /** Also generate a short opener for the header. */
+  /** Also generate the masthead headline and a short opener for the header. */
   ai_write_intro: number;      // 0/1
   /** 'openai' (any OpenAI-compatible endpoint), 'anthropic', or 'ollama'. */
   ai_provider: string;
@@ -88,6 +93,16 @@ export interface Settings {
    * knowledge, which is where it would start inventing plot.
    */
   ai_rewrite_summaries: number; // 0/1
+  /**
+   * Let the model choose which new movie gets the Spotlight card and write a
+   * one-line pitch for it, from the synopsis only. Off, the newest movie leads.
+   */
+  ai_spotlight: number; // 0/1
+  /**
+   * Let the model invent the watch-time comparison under the stats. It picks
+   * the comparison and the unit; the count itself is computed in code.
+   */
+  ai_fun_stat: number; // 0/1
 
   // Spend guards. Caps are enforced against rolling windows before a request is
   // sent; hitting one falls back to the templated wording, same as any failure.
@@ -263,4 +278,10 @@ export interface ComposedNewsletter {
    * and this array typically just holds the brand logo (or is empty).
    */
   attachments: { filename: string; cid: string; content: Buffer; contentType: string }[];
+  /**
+   * Pre-rendered "Your Week" cards keyed by lowercased email, swapped in for
+   * the template's marker at send time. A recipient with no entry has no Plex
+   * account, and gets no section. `sample` is what the admin preview shows.
+   */
+  personal?: { byEmail: Record<string, { html: string; text: string }>; sample?: { html: string; text: string } };
 }
