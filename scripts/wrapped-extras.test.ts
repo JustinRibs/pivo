@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { enrichWrapped } from '../src/wrapped-extras.js';
+const ts = (s:string) => new Date(`${s}T12:00:00`).getTime()/1000;
+const row = (user_id:number, date:string, title:string, key=title) => ({user_id,started:ts(date),media_type:'episode',grandparent_title:title,grandparent_rating_key:key,duration:1800});
+const user = (id:number) => ({userId:id,name:`Viewer ${id}`,watched:'125h 30m',seconds:451800,plays:100,daysActive:100,rank:id,activeViewers:3,sharePct:33,topShows:[{title:'Severance',plays:20},{title:'The Office',plays:12}],topMovies:[],distinctMovies:15,distinctShows:5,byMonth:[20,4,8,10,12,14,2,6,8,0,0,0],byHour:[],persona:'Night Owl',peakHour:{hour:23,plays:20},longestStreak:{days:9,start:'2026-01-01',end:'2026-01-09'}});
+const make=()=>({year:2026,rangeStart:'2026-01-01',rangeEnd:'2026-12-04',server:{watched:'400h',plays:300,activeViewers:3,topShows:[]},users:[user(1),user(2),user(3)]});
+const rows=[row(1,'2026-01-01','Severance'),row(2,'2026-01-02','Severance'),row(3,'2026-02-01','Severance'),row(1,'2026-04-01','The Office'),row(1,'2026-07-01','Lost'),row(1,'2026-10-01','Fringe')];
+const snap:any=make(); enrichWrapped(snap,rows);
+assert.equal(snap.users[0].discoveries[0].breakoutDate,'2026-02-01');
+assert.equal(snap.users[2].discoveries.length,0);
+assert.deepEqual(snap.server.awards.find((a:any)=>a.title==='The Trendsetter').winners,['Viewer 1','Viewer 2']);
+assert.equal(snap.server.awards.find((a:any)=>a.title==='The Streak Keeper').winners.length,3);
+assert(snap.users[0].badges.includes('Ahead of the crowd'));
+const empty:any=make(); empty.users=[]; enrichWrapped(empty,[]); assert.deepEqual(empty.server.awards,[]);
+const near:any=make(); enrichWrapped(near,[row(1,'2026-01-01','Same'),row(2,'2026-01-02','Same'),row(3,'2026-01-14','Same')]); assert.equal(near.users[0].discoveries.length,0);
+const separate:any=make(); enrichWrapped(separate,[row(1,'2026-01-01','Same','a'),row(2,'2026-02-01','Same','b'),row(3,'2026-03-01','Same','c')]); assert.equal(separate.users[0].discoveries.length,0);
+console.log('Passed: early discovery threshold, ties, empty history, distinct title IDs, badges.');

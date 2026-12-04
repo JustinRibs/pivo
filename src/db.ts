@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import Database from 'better-sqlite3';
 import { DB_PATH } from './config.js';
-import type { Recipient, SendLog, Settings } from './types.js';
+import type { Recipient, SendLog, Settings, WrappedSnapshot, WrappedUserStats } from './types.js';
 
 export const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
@@ -56,6 +56,20 @@ CREATE TABLE IF NOT EXISTS ai_cache (
   hash        TEXT PRIMARY KEY,
   response    TEXT NOT NULL,
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS wrapped_snapshots (
+  year         INTEGER PRIMARY KEY,
+  generated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  payload      TEXT NOT NULL
+);
+
+-- Server-side secrets that must never be served by /api/settings. Kept out of
+-- the settings table precisely so a future field added to the admin UI can't
+-- accidentally expose one.
+CREATE TABLE IF NOT EXISTS app_secrets (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 `);
 
@@ -121,6 +135,7 @@ const DEFAULTS: Settings = {
   enable_superlatives: 0,
   superlative_count: 4,
   ai_curate_awards: 0,
+  ai_wrapped_copy: 0,
 
   enable_ai_captions: 0,
   ai_write_intro: 0,
@@ -443,4 +458,75 @@ export function saveAiCache(hash: string, response: string): void {
 
 export function clearAiCache(): void {
   db.exec('DELETE FROM ai_cache');
+}
+
+// --- Wrapped snapshots -------------------------------------------------------
+
+/**
+ * Freeze a year. Writing is idempotent per year: recomputing December 31 and
+ * again on January 2 replaces the row rather than accumulating duplicates, so
+ * a link mailed in December always resolves to exactly one payload.
+ */
+export function saveWrappedSnapshot(snapshot: WrappedSnapshot): void {
+  db.prepare(
+    `INSERT INTO wrapped_snapshots (year, generated_at, payload)
+     VALUES (?, ?, ?)
+     ON CONFLICT(year) DO UPDATE SET generated_at = excluded.generated_at, payload = excluded.payload`
+  ).run(snapshot.year, snapshot.generatedAt, JSON.stringify(snapshot));
+}
+
+export function getWrappedSnapshot(year: number): WrappedSnapshot | null {
+  const row = db
+    .prepare('SELECT payload FROM wrapped_snapshots WHERE year = ?')
+    .get(year) as { payload: string } | undefined;
+  if (!row) return null;
+  try {
+    return JSON.parse(row.payload) as WrappedSnapshot;
+  } catch {
+    // A corrupt payload is recoverable by recomputing, so don't throw here.
+    console.warn(`Wrapped snapshot for ${year} is not valid JSON; treating as missing.`);
+    return null;
+  }
+}
+
+/** One viewer's slice of a frozen year, or null if they watched nothing. */
+export function getWrappedUser(year: number, userId: number): WrappedUserStats | null {
+  const snap = getWrappedSnapshot(year);
+  if (!snap) return null;
+  return snap.users.find((u) => u.userId === Number(userId)) ?? null;
+}
+
+export function listWrappedYears(): { year: number; generatedAt: string; users: number }[] {
+  const rows = db
+    .prepare('SELECT year, generated_at, payload FROM wrapped_snapshots ORDER BY year DESC')
+    .all() as { year: number; generated_at: string; payload: string }[];
+  return rows.map((r) => {
+    let users = 0;
+    try {
+      users = (JSON.parse(r.payload) as WrappedSnapshot).users.length;
+    } catch {
+      /* count stays 0 — the list is informational */
+    }
+    return { year: r.year, generatedAt: r.generated_at, users };
+  });
+}
+
+export function deleteWrappedSnapshot(year: number): boolean {
+  return db.prepare('DELETE FROM wrapped_snapshots WHERE year = ?').run(year).changes > 0;
+}
+
+// --- Server-side secrets -----------------------------------------------------
+
+/**
+ * Fetch a secret, minting one on first use. Used for signing Wrapped links, so
+ * rotating it (delete the row) invalidates every link already mailed out.
+ */
+export function getOrCreateSecret(key: string): string {
+  const row = db.prepare('SELECT value FROM app_secrets WHERE key = ?').get(key) as { value: string } | undefined;
+  if (row?.value) return row.value;
+  const value = crypto.randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO app_secrets (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').run(key, value);
+  // Re-read: a concurrent writer may have won the insert.
+  const after = db.prepare('SELECT value FROM app_secrets WHERE key = ?').get(key) as { value: string };
+  return after.value;
 }

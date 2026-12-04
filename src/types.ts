@@ -43,6 +43,11 @@ export interface Settings {
    * and title from fixed code to the model.
    */
   ai_curate_awards: number; // 0/1
+  /**
+   * Let the model write each viewer's Wrapped headline and blurb. Runs once per
+   * snapshot for everyone in a single request, never on a page load.
+   */
+  ai_wrapped_copy: number; // 0/1
 
   // Homelab "flex bar" — library counts, storage, items added, uptime badge.
   enable_flex_bar: number;     // 0/1
@@ -174,7 +179,7 @@ export interface SendLog {
   status: 'success' | 'partial' | 'failed';
   message: string;
   duration_ms: number;
-  kind: 'newsletter' | 'broadcast';
+  kind: 'newsletter' | 'broadcast' | 'wrapped';
   subject: string;
 }
 
@@ -284,4 +289,127 @@ export interface ComposedNewsletter {
    * account, and gets no section. `sample` is what the admin preview shows.
    */
   personal?: { byEmail: Record<string, { html: string; text: string }>; sample?: { html: string; text: string } };
+}
+
+// --- Year-end "Wrapped" ------------------------------------------------------
+// A Wrapped snapshot is computed once and frozen in the database. The email and
+// the web page both render from the stored payload, so they can never disagree,
+// a Tautulli outage in January can't break a link sent in December, and the
+// numbers a viewer screenshots stay true however often they reload.
+
+/** A title and how many plays it drew — the unit most Wrapped lists are made of. */
+export interface WrappedTitleCount {
+  title: string;
+  plays: number;
+  /** Seconds watched across those plays. */
+  seconds: number;
+  watched: string;
+}
+
+/** One viewer's year. Keyed by Plex user id; matched to a recipient by email. */
+export interface WrappedUserStats {
+  userId: number;
+  name: string;
+  /**
+   * Lowercased Plex account email, when Tautulli knows one. Stored on the
+   * snapshot so the email edition and the web page can both find a viewer
+   * without a live Tautulli call — and so a Zero Trust identity can be matched
+   * straight to a Wrapped later.
+   */
+  email?: string;
+
+  plays: number;
+  seconds: number;
+  /** Human-sized total, e.g. "128h 40m". */
+  watched: string;
+
+  /** 1-based, by plays. Ties share a rank. */
+  rank: number;
+  activeViewers: number;
+  /** This viewer's share of all plays on the server, 0-100. */
+  sharePct: number;
+  /** Distinct calendar days with at least one play. */
+  daysActive: number;
+
+  topShows: WrappedTitleCount[];
+  topMovies: WrappedTitleCount[];
+  /** Distinct shows and movies touched — "you watched 47 different shows". */
+  distinctShows: number;
+  distinctMovies: number;
+
+  /** Plays per calendar month, Jan..Dec. Always 12 entries. */
+  byMonth: number[];
+  peakMonth?: { month: number; plays: number };
+
+  /** Plays per hour of day, 0..23. Always 24 entries. */
+  byHour: number[];
+  peakHour?: { hour: number; plays: number };
+  /** A label derived from peakHour — "Night Owl", "Prime Timer", etc. */
+  persona?: string;
+
+  /** The single heaviest day of their year. */
+  longestDay?: { date: string; plays: number; seconds: number; watched: string };
+  /** Most episodes of one show inside a single day. */
+  biggestBinge?: { title: string; episodes: number; date: string };
+  /** What they opened the year with. */
+  firstPlay?: { title: string; at: string };
+
+  /** Longest run of consecutive calendar days with at least one play. */
+  longestStreak?: { days: number; start: string; end: string };
+
+  /**
+   * A code-computed absurd comparison for the watch time ("37 times through
+   * the Lord of the Rings trilogy"). Deterministic, so it can't drift.
+   */
+  funComparison?: string;
+
+  /**
+   * Written once when the snapshot is built, never per page load. Both are
+   * optional: AI copy is off by default, and any failure leaves the page
+   * reading exactly as it does without it.
+   */
+  discoveries?: { title: string; firstDate: string; breakoutDate: string; viewers: number }[];
+  badges?: string[];
+  aiHeadline?: string;
+  aiBlurb?: string;
+}
+
+/** The server's year, shared by everyone. */
+export interface WrappedServerStats {
+  awards?: { title: string; winners: string[]; detail: string }[];
+  plays: number;
+  seconds: number;
+  watched: string;
+  activeViewers: number;
+
+  topShows: WrappedTitleCount[];
+  topMovies: WrappedTitleCount[];
+  topUsers: { userId: number; name: string; plays: number; seconds: number; watched: string }[];
+
+  byMonth: number[];
+  byHour: number[];
+  peakMonth?: { month: number; plays: number };
+  busiestDay?: { date: string; plays: number; seconds: number; watched: string };
+
+  /** One line about everyone's year, written when the snapshot is built. */
+  aiLine?: string;
+}
+
+/**
+ * A frozen year. `grouping` records which way plays were counted, because
+ * Tautulli's grouped and ungrouped totals differ by a lot and a Wrapped that
+ * silently switched between them would look like the numbers changed.
+ */
+export interface WrappedSnapshot {
+  year: number;
+  generatedAt: string;
+  grouping: 'grouped' | 'ungrouped';
+  /** Inclusive ISO dates actually covered, which may start after Jan 1 on a
+   *  server whose history doesn't reach back that far. */
+  rangeStart: string;
+  rangeEnd: string;
+  /** True when history begins after Jan 1 — the year is partial, say so. */
+  partial: boolean;
+  server: WrappedServerStats;
+  users: WrappedUserStats[];
 }

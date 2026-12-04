@@ -77,6 +77,16 @@ export interface YourWeekStats {
 /** Placeholder string the sender substitutes per-recipient. */
 export const UNSUBSCRIBE_PLACEHOLDER = '{{UNSUBSCRIBE_URL}}';
 
+/**
+ * Generic aliases for the per-recipient swap markers. `personalize()` doesn't
+ * care what the card contains — the Wrapped edition reuses the same slot for a
+ * viewer's year, so these names say what the mechanism is rather than what the
+ * weekly newsletter happens to put in it.
+ */
+export const PERSONAL_MARKER = YOUR_WEEK_MARKER;
+export const PERSONAL_TEXT_MARKER = YOUR_WEEK_TEXT_MARKER;
+
+
 /** Canonical order + the full set of reorderable body-section keys. */
 export const DEFAULT_SECTION_ORDER = [
   'your_week', 'flex_bar', 'stats', 'superlatives', 'top_movies', 'top_tv', 'top_users',

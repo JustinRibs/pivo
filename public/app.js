@@ -17,7 +17,7 @@ const NUMERIC_FIELDS = new Set([
   'enable_superlatives', 'superlative_count', 'ai_curate_awards',
   'enable_flex_bar', 'uptime_enabled',
   'seasonal_theme_enabled', 'enable_fun_stats', 'enable_your_week',
-  'enable_ai_captions', 'ai_write_intro', 'ai_write_subject', 'ai_rewrite_summaries', 'ai_spotlight', 'ai_fun_stat', 'ai_timeout_ms',
+  'enable_ai_captions', 'ai_wrapped_copy', 'ai_write_intro', 'ai_write_subject', 'ai_rewrite_summaries', 'ai_spotlight', 'ai_fun_stat', 'ai_timeout_ms',
   'ai_daily_call_cap', 'ai_monthly_token_cap', 'ai_max_output_tokens', 'ai_cache_ttl_min'
 ]);
 
@@ -31,7 +31,7 @@ const BOOL_FIELDS = new Set([
   'enable_superlatives', 'ai_curate_awards',
   'enable_flex_bar', 'uptime_enabled',
   'seasonal_theme_enabled', 'enable_fun_stats', 'enable_your_week',
-  'enable_ai_captions', 'ai_write_intro', 'ai_write_subject', 'ai_rewrite_summaries', 'ai_spotlight', 'ai_fun_stat'
+  'enable_ai_captions', 'ai_wrapped_copy', 'ai_write_intro', 'ai_write_subject', 'ai_rewrite_summaries', 'ai_spotlight', 'ai_fun_stat'
 ]);
 
 // Labels + canonical order for the drag-to-reorder section list.

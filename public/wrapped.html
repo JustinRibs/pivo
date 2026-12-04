@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Wrapped</title>
+<meta name="robots" content="noindex, nofollow" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="/favicon.svg" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/wrapped.css" />
+</head>
+<body>
+
+<!-- The signature: a scrub bar for the year. The playhead tracks which card
+     you're on, because every card is anchored to a date in that year. -->
+<header class="scrub" aria-hidden="true">
+  <div class="scrub__meta">
+    <span class="scrub__brand" data-brand>&nbsp;</span>
+    <span class="scrub__time" data-scrub-label>—</span>
+  </div>
+  <div class="scrub__track">
+    <div class="scrub__fill" data-scrub-fill></div>
+    <div class="scrub__head" data-scrub-head></div>
+  </div>
+  <div class="scrub__ticks" data-scrub-ticks></div>
+</header>
+
+<main id="deck" class="deck" tabindex="-1"></main>
+
+<nav class="dots" aria-label="Jump to section" data-dots hidden></nav>
+
+<script src="/wrapped.js" type="module"></script>
+</body>
+</html>
