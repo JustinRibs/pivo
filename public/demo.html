@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Wrapped — local demo</title>
+<meta name="robots" content="noindex" />
+<style>
+  :root { --ink:#0b0b0e; --surface:#141418; --line:#24242b; --text:#f3f3f8; --dim:#8b8b9c; --accent:#00a3d7; --warn:#f0b33c; --ok:#4ade80; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:40px 24px 80px; background:var(--ink); color:var(--text);
+         font:15px/1.6 ui-sans-serif,-apple-system,'Segoe UI',Roboto,sans-serif; }
+  .wrap { max-width:860px; margin:0 auto; }
+  h1 { font-size:26px; letter-spacing:-0.02em; margin:0 0 6px; }
+  .sub { color:var(--dim); margin:0 0 26px; }
+  .banner { border:1px solid var(--line); border-left:3px solid var(--warn); background:var(--surface);
+            border-radius:8px; padding:13px 16px; margin:0 0 28px; color:var(--dim); font-size:13.5px; }
+  .banner b { color:var(--text); }
+  .step { border:1px solid var(--line); background:var(--surface); border-radius:12px; padding:20px 22px; margin:0 0 14px; }
+  .step h2 { font-size:15px; margin:0 0 4px; display:flex; align-items:center; gap:10px; }
+  .n { width:22px; height:22px; border-radius:50%; background:var(--accent); color:#06212b;
+       font-size:12px; font-weight:800; display:grid; place-items:center; flex:none; }
+  .step p { color:var(--dim); font-size:13.5px; margin:0 0 14px; }
+  button, a.btn { font:inherit; font-size:14px; font-weight:600; border:0; border-radius:8px; padding:10px 18px;
+                  background:var(--accent); color:#06212b; cursor:pointer; text-decoration:none; display:inline-block; }
+  button.ghost, a.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .out { font:12.5px/1.6 ui-monospace,Menlo,monospace; color:var(--dim); background:#0c0c11;
+         border:1px solid var(--line); border-radius:8px; padding:11px 13px; margin-top:13px; white-space:pre-wrap; }
+  .out.ok { color:var(--ok); } .out.err { color:#f87171; }
+  table { width:100%; border-collapse:collapse; margin-top:6px; font-size:13.5px; }
+  th { text-align:left; color:var(--dim); font-weight:500; font-size:11px; letter-spacing:.08em;
+       text-transform:uppercase; padding:0 0 9px; border-bottom:1px solid var(--line); }
+  td { padding:10px 0; border-bottom:1px solid var(--line); }
+  td.r { text-align:right; color:var(--dim); font-family:ui-monospace,Menlo,monospace; font-size:12.5px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Wrapped — local demo</h1>
+  <p class="sub">Run the whole year-end flow end to end, without sending anything to a real person.</p>
+
+  <div class="banner" data-safety>Checking where this demo is pointed…</div>
+
+  <div class="step">
+    <h2><span class="n">1</span> Build the year</h2>
+    <p>Reads play history and freezes it as a snapshot. The demo is seeded with one already, so this is only needed if you want to rebuild from live Tautulli.</p>
+    <div class="row">
+      <button data-act="generate">Rebuild <span data-year>2026</span></button>
+      <button class="ghost" data-act="status">Show what's stored</button>
+    </div>
+    <div class="out" data-out="1" hidden></div>
+  </div>
+
+  <div class="step">
+    <h2><span class="n">2</span> See the email</h2>
+    <p>Exactly what lands in an inbox, personal card and all. The preview shows the top viewer's card.</p>
+    <div class="row">
+      <a class="btn ghost" data-preview target="_blank" rel="noopener">Open the email preview</a>
+    </div>
+  </div>
+
+  <div class="step">
+    <h2><span class="n">3</span> Send it</h2>
+    <p>Delivers to every seeded recipient through the local catcher. Each person gets their own card and their own link.</p>
+    <div class="row">
+      <button data-act="send">Send to everyone</button>
+      <a class="btn ghost" href="http://localhost:8025" target="_blank" rel="noopener">Open the inbox</a>
+    </div>
+    <div class="out" data-out="3" hidden></div>
+  </div>
+
+  <div class="step">
+    <h2><span class="n">4</span> Open someone's Wrapped</h2>
+    <p>The same per-viewer links the email carries. Pick anyone to see the site as they would.</p>
+    <table><thead><tr><th>Viewer</th><th>Plays</th><th>Watched</th><th></th></tr></thead>
+      <tbody data-viewers><tr><td colspan="4" style="color:var(--dim)">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script type="module">
+const YEAR = Number(new URLSearchParams(location.search).get('year') || 2026);
+document.querySelectorAll('[data-year]').forEach((e) => (e.textContent = YEAR));
+document.querySelector('[data-preview]').href = `/api/wrapped/${YEAR}/preview`;
+
+const out = (k, text, cls = '') => {
+  const el = document.querySelector(`[data-out="${k}"]`);
+  el.hidden = false;
+  el.className = `out ${cls}`;
+  el.textContent = text;
+};
+
+async function safety() {
+  const banner = document.querySelector('[data-safety]');
+  try {
+    const s = await (await fetch('/api/settings')).json();
+    const host = `${s.smtp_host || '(unset)'}:${s.smtp_port}`;
+    const local = ['localhost', '127.0.0.1', '::1'].includes((s.smtp_host || '').trim());
+    banner.innerHTML = local
+      ? `Mail goes to <b>${host}</b> — the local catcher. Nothing leaves this machine. Links point at <b>${s.public_url || '(unset)'}</b>.`
+      : `<b>Careful:</b> mail is pointed at <b>${host}</b>, which is not the local catcher. Sending from here would deliver for real.`;
+    banner.style.borderLeftColor = local ? 'var(--ok)' : '#f87171';
+  } catch {
+    banner.textContent = 'Could not read settings — is the app running?';
+  }
+}
+
+async function viewers() {
+  const tb = document.querySelector('[data-viewers]');
+  try {
+    const snap = await (await fetch(`/api/wrapped/${YEAR}`)).json();
+    if (!snap.users?.length) throw new Error('none');
+    const rows = await Promise.all(
+      snap.users.slice(0, 12).map(async (u) => {
+        const { url } = await (await fetch(`/api/wrapped/${YEAR}/link/${u.userId}`)).json();
+        return `<tr><td>${esc(u.name)}</td><td class="r">${u.plays.toLocaleString()}</td><td class="r">${esc(u.watched)}</td>
+                <td class="r">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">Open →</a>` : 'no public URL set'}</td></tr>`;
+      })
+    );
+    tb.innerHTML = rows.join('');
+  } catch {
+    tb.innerHTML = `<tr><td colspan="4" style="color:var(--dim)">No ${YEAR} snapshot yet — build it in step 1.</td></tr>`;
+  }
+}
+
+document.body.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  b.disabled = true;
+  try {
+    if (act === 'status') {
+      const years = await (await fetch('/api/wrapped')).json();
+      out('1', years.length ? years.map((y) => `${y.year} — ${y.users} viewers, built ${y.generatedAt}`).join('\n') : 'Nothing stored yet.');
+    }
+    if (act === 'generate') {
+      out('1', 'Reading history from Tautulli…');
+      const r = await (await fetch(`/api/wrapped/${YEAR}/generate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grouping: 'grouped', minPlays: 5 })
+      })).json();
+      out('1', r.error ? r.error : `Built ${r.year}: ${r.plays.toLocaleString()} plays, ${r.watched}, ${r.viewers} viewers (${r.durationMs}ms)`, r.error ? 'err' : 'ok');
+      viewers();
+    }
+    if (act === 'send') {
+      out('3', 'Sending…');
+      const r = await (await fetch(`/api/wrapped/${YEAR}/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+      })).json();
+      out('3', r.error
+        ? r.error
+        : `Sent ${r.sent} of ${r.recipientCount}. ${r.personalized} got a personal card, ${r.recipientCount - r.personalized} got the server year only.` +
+          (r.errors?.length ? `\n\n${r.errors.join('\n')}` : '\n\nOpen the inbox to read them.'),
+        r.error || r.failed ? 'err' : 'ok');
+    }
+  } catch (err) {
+    out(act === 'send' ? '3' : '1', String(err), 'err');
+  } finally {
+    b.disabled = false;
+  }
+});
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[c]);
+
+safety();
+viewers();
+</script>
+</body>
+</html>

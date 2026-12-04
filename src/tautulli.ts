@@ -72,6 +72,68 @@ export class TautulliClient {
     return data?.data || [];
   }
 
+  /**
+   * Every history row in a date range, paged.
+   *
+   * `getHistory` above takes a single `length` and trusts it to cover the
+   * window — fine for a week, wrong for a year on a busy server, where a quiet
+   * truncation would silently shrink everyone's Wrapped. This pages until
+   * Tautulli stops returning rows and stops early once rows fall before
+   * `start`, since results are ordered newest-first.
+   *
+   * `grouping` is explicit rather than inherited from Tautulli's own setting:
+   * grouped counts a paused-and-resumed episode once, ungrouped counts it
+   * twice, and the two totals differ enough that a Wrapped must pick one and
+   * record which it picked.
+   */
+  async getHistoryRange(opts: {
+    start: Date;
+    end: Date;
+    grouping?: 'grouped' | 'ungrouped';
+    pageSize?: number;
+    maxRows?: number;
+  }): Promise<HistoryRow[]> {
+    const pageSize = Math.max(1, opts.pageSize ?? 1000);
+    const maxRows = opts.maxRows ?? 200_000;
+    const startSec = Math.floor(opts.start.getTime() / 1000);
+    const endSec = Math.floor(opts.end.getTime() / 1000);
+
+    const out: HistoryRow[] = [];
+    let offset = 0;
+
+    for (;;) {
+      const data = await this.call<{ data?: HistoryRow[]; recordsFiltered?: number }>('get_history', {
+        length: pageSize,
+        start: offset,
+        grouping: opts.grouping === 'ungrouped' ? 0 : 1,
+        after: isoDate(opts.start),
+        order_column: 'date',
+        order_dir: 'desc'
+      });
+
+      const rows = data?.data || [];
+      if (rows.length === 0) break;
+
+      let reachedStart = false;
+      for (const r of rows) {
+        const ts = Number(r.date || r.started || 0);
+        if (!ts) continue;
+        if (ts < startSec) {
+          // Ordered newest-first, so everything from here on is out of range.
+          reachedStart = true;
+          continue;
+        }
+        if (ts > endSec) continue;
+        out.push(r);
+      }
+
+      offset += rows.length;
+      if (reachedStart || rows.length < pageSize || out.length >= maxRows) break;
+    }
+
+    return out;
+  }
+
   /** Per-user table including `last_seen` — used to find the "Ghost" award. */
   async getUsersTable(): Promise<UsersTableRow[]> {
     const data = await this.call<{ data?: UsersTableRow[] }>('get_users_table', {
@@ -136,6 +198,12 @@ export class TautulliClient {
       return null;
     }
   }
+}
+
+/** Tautulli's date filters want a local-ish YYYY-MM-DD, not a UTC ISO string. */
+function isoDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function parseDurationToSeconds(s: string): number {

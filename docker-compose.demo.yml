@@ -1,0 +1,19 @@
+# Local demo mail catcher. Nothing here is part of the app — it exists so the
+# Wrapped workflow can be run end to end without sending a real email.
+#
+#   docker compose -f docker-compose.demo.yml up -d
+#
+# SMTP on 1025, inbox UI on http://localhost:8025. Every message the app sends
+# while the demo settings are active is captured here and goes nowhere else.
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: pivo-demo-mail
+    restart: unless-stopped
+    ports:
+      - "1025:1025"   # SMTP — what the app connects to
+      - "8025:8025"   # Web inbox
+    environment:
+      MP_MAX_MESSAGES: 500
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1

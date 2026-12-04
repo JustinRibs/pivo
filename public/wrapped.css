@@ -1,0 +1,508 @@
+/* Plex De Ribs — Wrapped
+ *
+ * Direction: the page borrows the furniture of a media player rather than the
+ * circles-and-gradients of a music app. The year is a scrub bar; every card is
+ * a position on it. Display type is Archivo pushed wide (broadcast ident), and
+ * every number is IBM Plex Mono — timecodes are video's native numerals, and
+ * the name is a joke the audience is in on.
+ */
+
+:root {
+  --accent: #00a3d7;          /* overwritten from brand settings at runtime */
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+  --accent-ghost: color-mix(in srgb, var(--accent) 9%, transparent);
+
+  --ink: #07070b;
+  --ink-raised: #101019;
+  --line: #1e1e2b;
+  --chalk: #f3f3f8;
+  --dim: #8b8b9c;
+  --soft: #d4d4d8;
+
+  --display: 'Archivo', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --scrub-h: 62px;
+  --gutter: clamp(22px, 6vw, 72px);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--display);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  /* The room is dark and a screen is on. One bloom, top-centre, very low. */
+  background-image: radial-gradient(120% 60% at 50% -10%, var(--accent-ghost) 0%, transparent 62%);
+  background-attachment: fixed;
+}
+
+/* --- Scrub bar ----------------------------------------------------------- */
+
+.scrub {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 20;
+  height: var(--scrub-h);
+  padding: 14px var(--gutter) 0;
+  background: linear-gradient(to bottom, var(--ink) 55%, transparent);
+  pointer-events: none;
+}
+
+.scrub__meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-bottom: 9px;
+}
+
+.scrub__brand { color: var(--chalk); font-weight: 500; }
+.scrub__time { color: var(--accent); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.scrub__track {
+  position: relative;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.scrub__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 620ms cubic-bezier(.22,1,.36,1);
+}
+
+.scrub__head {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px 0 0 -5.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent);
+  transition: left 620ms cubic-bezier(.22,1,.36,1);
+}
+
+.scrub__ticks {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  margin-top: 7px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  color: #4a4a59;
+}
+
+.scrub__ticks span { text-align: left; }
+.scrub__ticks span.is-past { color: var(--dim); }
+
+/* --- Deck ---------------------------------------------------------------- */
+
+.deck {
+  height: 100svh;
+  /* Backstop: nothing may scroll the deck sideways. Without this, one overlong
+     word turns scrollIntoView into a horizontal jump and the card reads blank. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  scroll-behavior: smooth;
+  outline: none;
+}
+
+.card {
+  position: relative;
+  min-height: 100svh;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: calc(var(--scrub-h) + 34px) var(--gutter) 88px;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+/* Eyebrow carries the date the card is about — it is the card's position on
+   the scrub bar, not a decorative number. */
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin: 0 0 clamp(18px, 3vw, 30px);
+}
+
+.lede {
+  font-size: clamp(15px, 1.4vw, 17px);
+  line-height: 1.6;
+  color: var(--dim);
+  max-width: 44ch;
+  margin: clamp(18px, 2.6vw, 26px) 0 0;
+}
+
+.lede strong { color: var(--chalk); font-weight: 600; }
+
+/* Written copy runs longer than a stat caption and wants a wider measure. */
+.lede--wide { max-width: 58ch; font-size: clamp(16px, 1.6vw, 19px); color: var(--soft); }
+
+/* --- Display type -------------------------------------------------------- */
+
+.huge, .big, .mid {
+  font-family: var(--display);
+  font-variation-settings: 'wdth' 118;
+  text-transform: uppercase;
+  font-weight: 800;
+  line-height: 0.86;
+  letter-spacing: -0.025em;
+  margin: 0;
+  /* Plex usernames run long and have no spaces to break at. Breaking one mid-word
+     is ugly; letting it push the deck sideways is worse. */
+  overflow-wrap: anywhere;
+}
+
+.huge { font-size: clamp(76px, 20vw, 232px); }
+.big  { font-size: clamp(46px, 9vw, 104px); }
+.mid  { font-size: clamp(30px, 5.2vw, 60px); line-height: 0.98; }
+
+.huge .unit {
+  display: block;
+  font-size: clamp(16px, 2.6vw, 30px);
+  font-variation-settings: 'wdth' 100;
+  font-weight: 600;
+  letter-spacing: 0.26em;
+  color: var(--dim);
+  margin-top: clamp(10px, 1.6vw, 20px);
+}
+
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* --- Title card ---------------------------------------------------------- */
+
+.card--title { justify-content: center; }
+
+.title__brand {
+  font-family: var(--mono);
+  font-size: clamp(11px, 1.3vw, 13px);
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin: 0 0 clamp(16px, 2.4vw, 26px);
+}
+
+/* The viewer's monogram. Plex profile pictures are available but almost nobody
+   sets one, so initials stand in for everybody rather than for the few. */
+.monogram {
+  width: clamp(52px, 9vw, 78px);
+  height: clamp(52px, 9vw, 78px);
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: clamp(22px, 4vw, 34px);
+  letter-spacing: 0.01em;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 0 clamp(14px, 2vw, 22px);
+  /* Two initials in a round tile sit optically low without this nudge. */
+  padding-bottom: 0.04em;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* The opening lockup is the year over the viewer's own name. The year says what
+   this is; the name says whose it is, and it gets the colour. */
+.title__lockup { margin: 0; }
+
+.title__year {
+  display: block;
+  font-family: var(--display);
+  font-variation-settings: 'wdth' 125;
+  font-weight: 900;
+  font-size: clamp(60px, calc((min(100vw, 980px) - 2 * var(--gutter)) / 4.1), 224px);
+  line-height: 0.82;
+  letter-spacing: -0.04em;
+  color: var(--chalk);
+}
+
+.title__hello {
+  --name-len: 12;
+  display: block;
+  font-family: var(--display);
+  font-variation-settings: 'wdth' 118;
+  font-weight: 800;
+  text-transform: uppercase;
+  /* Same 0.79-per-character fit as the outro, with a taller ceiling — this is
+     the hero of the page, so short names are allowed to get big. */
+  font-size: clamp(30px, calc((min(100vw, 980px) - 2 * var(--gutter)) / (var(--name-len) * 0.79)), 132px);
+  line-height: 0.92;
+  letter-spacing: -0.03em;
+  color: var(--accent);
+  margin-top: 0.08em;
+  overflow-wrap: anywhere;
+}
+
+/* The outro's name sits on its own line, sized to fit rather than to match the
+   line above — "See you next year," is the constant, the name is the variable. */
+.title__name {
+  display: block;
+  color: var(--accent);
+  --name-len: 12;
+  /* Archivo uppercase at wdth 118 measures 0.769em per character; 0.79 leaves
+     room for the wide ones (M, W) without shrinking every other name. */
+  font-size: clamp(26px, calc((min(100vw, 980px) - 2 * var(--gutter)) / (var(--name-len) * 0.79)), 68px);
+  line-height: 1.04;
+  margin-top: 0.22em;
+}
+
+/* --- Stat trio ----------------------------------------------------------- */
+
+.trio {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(10px, 1.6vw, 20px);
+  margin-top: clamp(26px, 4vw, 44px);
+}
+
+.trio__cell {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--ink-raised);
+  padding: clamp(16px, 2.2vw, 24px) clamp(10px, 1.6vw, 18px);
+}
+
+.trio__v {
+  font-family: var(--mono);
+  font-size: clamp(24px, 3.6vw, 40px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--chalk);
+  font-variant-numeric: tabular-nums;
+}
+
+.trio__l {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-top: 9px;
+}
+
+/* --- Year shape ---------------------------------------------------------- */
+
+.shape {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  align-items: end;
+  gap: clamp(4px, 0.9vw, 11px);
+  height: clamp(150px, 26vh, 260px);
+  margin-top: clamp(26px, 4vw, 40px);
+}
+
+.shape__bar {
+  position: relative;
+  border-radius: 4px 4px 2px 2px;
+  background: var(--accent-soft);
+  height: 2px;
+  transition: height 820ms cubic-bezier(.22,1,.36,1);
+}
+
+.shape__bar.is-peak { background: var(--accent); }
+
+.shape__labels {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: clamp(4px, 0.9vw, 11px);
+  margin-top: 12px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  text-align: center;
+}
+
+/* --- Ranked list --------------------------------------------------------- */
+
+.rank { margin: clamp(24px, 3.4vw, 38px) 0 0; padding: 0; list-style: none; }
+
+.rank__row {
+  display: grid;
+  grid-template-columns: 2.4ch 1fr auto;
+  gap: clamp(12px, 2vw, 22px);
+  align-items: baseline;
+  padding: clamp(13px, 1.7vw, 19px) 0;
+  border-top: 1px solid var(--line);
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.rank__row:last-child { border-bottom: 1px solid var(--line); }
+
+.is-live .rank__row {
+  opacity: 1;
+  transform: none;
+  transition: opacity 520ms ease, transform 520ms cubic-bezier(.22,1,.36,1);
+}
+
+.is-live .rank__row:nth-child(1) { transition-delay: 60ms; }
+.is-live .rank__row:nth-child(2) { transition-delay: 130ms; }
+.is-live .rank__row:nth-child(3) { transition-delay: 200ms; }
+.is-live .rank__row:nth-child(4) { transition-delay: 270ms; }
+.is-live .rank__row:nth-child(5) { transition-delay: 340ms; }
+
+.rank__n { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 500; }
+
+.rank__t {
+  font-size: clamp(18px, 2.7vw, 29px);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.22;
+}
+
+.rank__v { font-family: var(--mono); font-size: clamp(11px, 1.3vw, 13px); color: var(--dim); white-space: nowrap; }
+
+/* --- Outro --------------------------------------------------------------- */
+
+.outro__note {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: #55555f;
+  margin-top: clamp(30px, 4vw, 46px);
+  line-height: 1.9;
+}
+
+/* --- Dots ---------------------------------------------------------------- */
+
+.dots {
+  position: fixed;
+  right: calc(var(--gutter) / 2);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dots button {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #30303d;
+  cursor: pointer;
+  transition: background 220ms ease, transform 220ms ease;
+}
+
+.dots button[aria-current='true'] { background: var(--accent); transform: scale(1.45); }
+.dots button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* --- Entry animation ----------------------------------------------------- */
+
+.card [data-anim] {
+  opacity: 0;
+  transform: translateY(16px);
+}
+
+.card.is-live [data-anim] {
+  opacity: 1;
+  transform: none;
+  transition: opacity 640ms ease, transform 760ms cubic-bezier(.22,1,.36,1);
+}
+
+.card.is-live [data-anim='2'] { transition-delay: 90ms; }
+.card.is-live [data-anim='3'] { transition-delay: 180ms; }
+.card.is-live [data-anim='4'] { transition-delay: 270ms; }
+
+/* --- States -------------------------------------------------------------- */
+
+.state {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--gutter);
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.state__h { font-size: clamp(26px, 4vw, 38px); font-weight: 700; letter-spacing: -0.02em; margin: 0 0 14px; }
+.state__p { color: var(--dim); font-size: 16px; line-height: 1.65; margin: 0; }
+
+/* --- Responsive ---------------------------------------------------------- */
+
+@media (max-width: 620px) {
+  .trio { grid-template-columns: 1fr; }
+  .trio__cell { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 15px 17px; }
+  .trio__l { margin-top: 0; }
+  .dots { display: none; }
+  .scrub__ticks span:nth-child(even) { visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deck { scroll-behavior: auto; }
+  .card [data-anim],
+  .card.is-live [data-anim],
+  .is-live .rank__row,
+  .rank__row {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .scrub__fill, .scrub__head, .shape__bar { transition: none; }
+}
+
+/* Interactive edition: envelopes and a printed player card. */
+.wrapped-button { font: 600 16px var(--display); color: var(--chalk); background: var(--ink-raised); border: 1px solid var(--dim); border-radius: 6px; padding: 17px 22px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.wrapped-button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-ghost); }
+.wrapped-button:focus-visible, .privacy-toggle input:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.wrapped-button:disabled { cursor: default; opacity: .65; }
+.wrapped-button.is-correct { border-color: var(--accent); opacity: 1; box-shadow: inset 5px 0 var(--accent); }
+.quiz-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 28px; }
+.quiz-feedback, .quiz-answer { font-size: 17px; line-height: 1.5; }
+.quiz-feedback { color: var(--accent); margin-bottom: 0; }
+.discoveries { padding: 0; list-style: none; margin-top: 28px; }
+.discoveries li { border-top: 1px solid var(--line); padding: 18px 0; }
+.discoveries strong { font-size: 23px; }
+.discoveries p { color: var(--soft); line-height: 1.5; }
+.discoveries span { color: var(--dim); font: 12px var(--mono); }
+.award-card .wrapped-button { align-self: flex-start; margin-top: 32px; border-color: var(--accent); }
+.award-winner { font-size: clamp(28px,5vw,60px); color: var(--accent); font-weight: 800; overflow-wrap: anywhere; margin-bottom: 0; }
+#player-card { display: block; width: min(100%,330px,34svh); height: auto; margin: 26px 0 20px; border-radius: 1px; box-shadow: 0 14px 30px #0008; }
+.privacy-toggle { display: flex; gap: 10px; align-items: center; font-size: 14px; line-height: 1.5; margin-bottom: 16px; }
+.collectible-section .wrapped-button { align-self: flex-start; }
+.download-status { font-size: 14px; color: var(--dim); }
+.dots { max-height: 75svh; overflow-y: auto; padding: 6px; }
+.dots button { flex-shrink: 0; }
+[hidden] { display: none !important; }
+@media(max-width:620px) { .quiz-options { grid-template-columns: 1fr; } }
+
+.wrapped-banner { display: block; width: min(100%, 760px); height: auto; margin: 0 0 28px; }
+.card--title .wrapped-banner + .title__brand { font-size: 10px; letter-spacing: .2em; }
+@media (max-height: 760px) { .card--title .wrapped-banner { width: min(100%, 520px); margin-bottom: 16px; } }
+/* Leave room for the club banner above the opening nameplate. */
+.card--title .title__year { font-size: clamp(60px, 20vw, 150px); }
+.card--title .title__hello { font-size: clamp(30px, calc((min(100vw, 980px) - 2 * var(--gutter)) / (var(--name-len) * .79)), 86px); }
+.card--title .monogram { width: 50px; height: 50px; font-size: 23px; }

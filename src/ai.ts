@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { request } from 'undici';
-import type { Settings } from './types.js';
+import type { Settings, WrappedSnapshot } from './types.js';
 import type { Superlative } from './email/template.js';
 import { getAiUsageSummary, lookupAiCache, recordAiUsage, saveAiCache } from './db.js';
 
@@ -919,4 +919,175 @@ async function ollamaChat(
       completion: Number(json?.eval_count) || estimateTokens(content)
     }
   };
+}
+
+
+// --- Wrapped copy ------------------------------------------------------------
+
+const WRAPPED_SYSTEM = [
+  'You write short, warm, specific copy for a private media server\'s year-in-review.',
+  'The audience is the owner\'s friends and family, not customers. Be playful, never corporate.',
+  'You are given figures that are already true. Never invent, estimate or change a number,',
+  'a title or a name. Prefer naming what they actually watched over restating counts.',
+  'No emoji. No hashtags. No second-person plural. Never mention being an AI or a model.',
+  'Return JSON only.'
+].join(' ');
+
+const WRAPPED_MAX_HEADLINE = 46;
+const WRAPPED_MAX_BLURB = 165;
+const WRAPPED_MAX_SERVER_LINE = 150;
+/** Beyond this, one request gets unwieldy and the per-viewer copy gets vague. */
+const WRAPPED_MAX_VIEWERS = 40;
+
+export interface WrappedCopy {
+  byUserId: Record<number, { headline?: string; blurb?: string }>;
+  serverLine?: string;
+}
+
+/**
+ * Writes a headline and a line of colour for every viewer, in ONE request.
+ *
+ * Called once, when a snapshot is built — never on a page load. The result is
+ * stored in the snapshot, so a viewer opening their Wrapped for the twentieth
+ * time costs nothing. Batching everyone into a single call also keeps the cost
+ * of a whole year in the fraction-of-a-cent range on a small model.
+ *
+ * Every failure path returns empty copy, and the page reads exactly as it does
+ * with AI switched off.
+ */
+export async function writeWrappedCopy(
+  settings: Settings,
+  snapshot: WrappedSnapshot,
+  opts: { source?: AiCallSource } = {}
+): Promise<WrappedCopy> {
+  const nothing: WrappedCopy = { byUserId: {} };
+  if (!settings.ai_wrapped_copy) return nothing;
+  if (!settings.ai_model) {
+    console.warn('Wrapped AI copy is enabled but ai_model is empty — skipping.');
+    return nothing;
+  }
+
+  const viewers = snapshot.users.slice(0, WRAPPED_MAX_VIEWERS);
+  if (viewers.length === 0) return nothing;
+
+  const source = opts.source ?? 'send';
+  const provider = providerOf(settings);
+  const model = settings.ai_model;
+  // The default ceiling is sized for a handful of captions; a line each for
+  // twenty people needs more. Still bounded, and still well under the cap.
+  const maxOutputTokens = Math.min(4096, 160 + viewers.length * 80);
+
+  const user = buildWrappedPrompt(settings, snapshot, viewers);
+  const hash = requestHash(settings, provider, WRAPPED_SYSTEM, user, maxOutputTokens);
+
+  let raw: string;
+  const cached = lookupAiCache(hash, Number(settings.ai_cache_ttl_min) || 0);
+  if (cached !== undefined) {
+    recordAiUsage({ source, provider, model, prompt_tokens: 0, completion_tokens: 0, status: 'cache' });
+    raw = cached;
+  } else {
+    const denial = checkSpendCaps(settings);
+    if (denial) {
+      console.warn(`Wrapped AI copy skipped — ${denial}.`);
+      recordAiUsage({ source, provider, model, prompt_tokens: 0, completion_tokens: 0, status: 'blocked' });
+      return nothing;
+    }
+    let result: ChatResult;
+    try {
+      result = await chat(settings, WRAPPED_SYSTEM, user, maxOutputTokens);
+    } catch (err) {
+      recordAiUsage({ source, provider, model, prompt_tokens: 0, completion_tokens: 0, status: 'error' });
+      console.warn('Wrapped AI copy failed — the page will read without it:', err);
+      return nothing;
+    }
+    recordAiUsage({
+      source,
+      provider,
+      model,
+      prompt_tokens: result.usage.prompt,
+      completion_tokens: result.usage.completion,
+      status: 'ok'
+    });
+    saveAiCache(hash, result.text);
+    raw = result.text;
+  }
+
+  const parsed = parseJsonResponse(raw);
+  if (!parsed) {
+    console.warn('Wrapped AI copy: no JSON object in the response — the page will read without it.');
+    return nothing;
+  }
+
+  const byUserId: WrappedCopy['byUserId'] = {};
+  const known = new Set(viewers.map((v) => v.userId));
+  const rows = Array.isArray((parsed as { viewers?: unknown }).viewers)
+    ? ((parsed as { viewers: unknown[] }).viewers as Record<string, unknown>[])
+    : [];
+
+  for (const row of rows) {
+    const id = Number(row?.id);
+    // Ignore ids the model made up; only viewers we asked about get copy.
+    if (!Number.isInteger(id) || !known.has(id)) continue;
+    const headline = clean(row.headline, WRAPPED_MAX_HEADLINE);
+    const blurb = clean(row.blurb, WRAPPED_MAX_BLURB);
+    if (headline || blurb) byUserId[id] = { headline, blurb };
+  }
+
+  return {
+    byUserId,
+    serverLine: clean((parsed as { server_line?: unknown }).server_line, WRAPPED_MAX_SERVER_LINE)
+  };
+}
+
+function buildWrappedPrompt(
+  settings: Settings,
+  snapshot: WrappedSnapshot,
+  viewers: WrappedSnapshot['users']
+): string {
+  const lines: string[] = [];
+  lines.push(`This is the ${snapshot.year} year-in-review for a private media server.`);
+  lines.push(
+    `Server totals: ${snapshot.server.watched} watched, ${snapshot.server.plays} plays, ${snapshot.server.activeViewers} viewers.`
+  );
+  if (snapshot.server.topShows[0]) lines.push(`Most-watched show overall: ${snapshot.server.topShows[0].title}.`);
+  lines.push('');
+  lines.push('For each viewer below, write:');
+  lines.push(`  headline — at most ${WRAPPED_MAX_HEADLINE} characters, title case, a nickname or verdict for their year.`);
+  lines.push('             Make it about what they watched, not a generic label. No numbers.');
+  lines.push(`  blurb    — one or two sentences, at most ${WRAPPED_MAX_BLURB} characters, speaking to them as "you".`);
+  lines.push('             Name a real title of theirs. Only use figures listed for that viewer.');
+  lines.push('');
+  lines.push('Viewers:');
+
+  for (const v of viewers) {
+    const bits: string[] = [
+      `id=${v.userId}`,
+      `watched=${v.watched}`,
+      `plays=${v.plays}`,
+      `rank=${v.rank} of ${v.activeViewers}`,
+      `activeDays=${v.daysActive}`
+    ];
+    if (v.persona && v.peakHour) bits.push(`peakHour=${v.peakHour.hour}:00 (${v.persona})`);
+    if (v.distinctShows) bits.push(`distinctShows=${v.distinctShows}`);
+    if (v.distinctMovies) bits.push(`distinctMovies=${v.distinctMovies}`);
+    if (v.topShows.length) bits.push(`topShows=${v.topShows.slice(0, 3).map((x) => `${x.title} (${x.plays} eps)`).join('; ')}`);
+    if (v.topMovies.length) bits.push(`topMovies=${v.topMovies.slice(0, 2).map((x) => x.title).join('; ')}`);
+    if (v.biggestBinge) bits.push(`biggestBinge=${v.biggestBinge.episodes} eps of ${v.biggestBinge.title} in one day`);
+    if (v.longestStreak) bits.push(`longestStreak=${v.longestStreak.days} days running`);
+    lines.push(`- ${bits.join(', ')}`);
+  }
+
+  const extra = (settings.ai_extra_instructions || '').trim();
+  if (extra) {
+    lines.push('');
+    lines.push(`Owner's instructions: ${extra}`);
+  }
+
+  lines.push('');
+  lines.push('Also write server_line: one sentence about the server\'s year as a whole, at most');
+  lines.push(`${WRAPPED_MAX_SERVER_LINE} characters, referring to everyone collectively.`);
+  lines.push('');
+  lines.push('Respond with JSON only, shaped exactly like:');
+  lines.push('{"viewers":[{"id":123,"headline":"...","blurb":"..."}],"server_line":"..."}');
+  return lines.join('\n');
 }

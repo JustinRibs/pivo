@@ -19,6 +19,10 @@ import {
   listActiveRecipients,
   listSendLog,
   logSend,
+  deleteWrappedSnapshot,
+  getWrappedSnapshot,
+  getWrappedUser,
+  listWrappedYears,
   updateRecipient,
   updateSettings
 } from './db.js';
@@ -29,6 +33,11 @@ import { composeNewsletter } from './email/compose.js';
 import { composeBroadcast } from './email/broadcast.js';
 import { applySubstitutions, buildPreviewUnsubscribeUrl, personalize, PREVIEW_TOKEN, runNewsletter, sendComposed, verifySmtp, type SendableRecipient } from './email/send.js';
 import { getScheduleStatus, reloadScheduler } from './scheduler.js';
+import { computeWrappedSnapshot } from './wrapped.js';
+import { composeWrappedEmail } from './email/wrapped.js';
+import { buildWrappedUrl, mintWrappedToken, verifyWrappedToken } from './wrapped-links.js';
+import { initialsFor } from './monogram.js';
+import { runWrappedPreflight } from './wrapped-preflight.js';
 import type { Settings } from './types.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,10 +55,25 @@ await fastify.register(fastifyStatic, {
   decorateReply: false
 });
 
+/**
+ * Paths recipients reach directly, which must never sit behind the admin
+ * password. Each carries its own per-recipient token instead.
+ */
+function isPublicPath(url: string): boolean {
+  const pathOnly = url.split('?')[0];
+  return (
+    pathOnly.startsWith('/unsubscribe') ||
+    pathOnly.startsWith('/wrapped') ||
+    pathOnly.startsWith('/api/public/') ||
+    pathOnly === '/wrapped.css' ||
+    pathOnly === '/wrapped.js'
+  );
+}
+
 if (ADMIN_PASSWORD) {
   fastify.addHook('onRequest', async (req, reply) => {
-    // The unsubscribe endpoint must be reachable by recipients without auth
-    if (req.url.startsWith('/unsubscribe')) return;
+    // Recipient-facing endpoints authenticate with their own link token.
+    if (isPublicPath(req.url)) return;
     const auth = req.headers.authorization || '';
     const expected = 'Basic ' + Buffer.from(`admin:${ADMIN_PASSWORD}`).toString('base64');
     if (auth !== expected) {
@@ -97,6 +121,7 @@ fastify.put<{ Body: Partial<Settings> }>('/api/settings', async (req) => {
     'enable_superlatives',
     'superlative_count',
     'ai_curate_awards',
+    'ai_wrapped_copy',
     'enable_flex_bar',
     'uptime_enabled',
     'seasonal_theme_enabled',
@@ -395,6 +420,224 @@ fastify.post('/api/send-now', async (_req, reply) => {
 
 fastify.get('/api/schedule', async () => getScheduleStatus());
 fastify.get('/api/sendlog', async () => listSendLog(50));
+
+// --- Wrapped (year-end snapshots) -------------------------------------------
+// Computing a year is slow and hits Tautulli hard, so it is an explicit admin
+// action rather than something a page load triggers. Everything downstream —
+// the email edition and the web page — reads the stored snapshot instead.
+
+fastify.get('/api/wrapped', async () => listWrappedYears());
+
+fastify.get('/api/wrapped/:year', async (req: FastifyRequest, reply: FastifyReply) => {
+  const year = Number((req.params as { year: string }).year);
+  if (!Number.isInteger(year)) return reply.code(400).send({ error: 'Invalid year' });
+  const snap = getWrappedSnapshot(year);
+  if (!snap) return reply.code(404).send({ error: `No Wrapped snapshot for ${year}. Generate it first.` });
+  return snap;
+});
+
+fastify.get('/api/wrapped/:year/user/:userId', async (req: FastifyRequest, reply: FastifyReply) => {
+  const { year, userId } = req.params as { year: string; userId: string };
+  const stats = getWrappedUser(Number(year), Number(userId));
+  if (!stats) return reply.code(404).send({ error: 'No Wrapped for that viewer' });
+  return stats;
+});
+
+fastify.post('/api/wrapped/:year/generate', async (req: FastifyRequest, reply: FastifyReply) => {
+  const year = Number((req.params as { year: string }).year);
+  if (!Number.isInteger(year)) return reply.code(400).send({ error: 'Invalid year' });
+
+  const body = (req.body || {}) as { grouping?: 'grouped' | 'ungrouped'; minPlays?: number };
+  const s = getSettings();
+  try {
+    const t = new TautulliClient(s.tautulli_url, s.tautulli_api_key);
+    const started = Date.now();
+    const snap = await computeWrappedSnapshot(t, year, {
+      grouping: body.grouping,
+      minPlays: body.minPlays
+    });
+    return {
+      ok: true,
+      year: snap.year,
+      generatedAt: snap.generatedAt,
+      grouping: snap.grouping,
+      partial: snap.partial,
+      rangeStart: snap.rangeStart,
+      rangeEnd: snap.rangeEnd,
+      plays: snap.server.plays,
+      watched: snap.server.watched,
+      viewers: snap.users.length,
+      durationMs: Date.now() - started
+    };
+  } catch (err: any) {
+    return reply.code(500).send({ error: err?.message || 'Wrapped generation failed' });
+  }
+});
+
+fastify.delete('/api/wrapped/:year', async (req: FastifyRequest, reply: FastifyReply) => {
+  const year = Number((req.params as { year: string }).year);
+  if (!Number.isInteger(year)) return reply.code(400).send({ error: 'Invalid year' });
+  return { ok: deleteWrappedSnapshot(year) };
+});
+
+// The Wrapped email renders from the stored snapshot, so a preview is exactly
+// what a recipient will get — no live Tautulli call, no drift between the two.
+fastify.get('/api/wrapped/:year/preview', async (req: FastifyRequest, reply: FastifyReply) => {
+  const year = Number((req.params as { year: string }).year);
+  const settings = getSettings();
+  try {
+    const snap = getWrappedSnapshot(year);
+    if (!snap) {
+      return reply.code(404).header('Content-Type', 'text/html; charset=utf-8').send(
+        `<pre style="padding:24px; font-family:monospace; color:#f87171;">No Wrapped snapshot for ${escapeHtml(String(year))}. Generate it first.</pre>`
+      );
+    }
+    const composed = await composeWrappedEmail(settings, snap);
+    const previewCtx = {
+      unsubscribeUrl: buildPreviewUnsubscribeUrl(settings.public_url),
+      name: 'Alex',
+      email: 'preview@example.com'
+    };
+    // `preview: true` falls back to the sample card when the viewer isn't a recipient.
+    const substituted = applySubstitutions(personalize(composed, undefined, { preview: true }).html, previewCtx);
+    reply
+      .header('Content-Type', 'text/html; charset=utf-8')
+      .send(inlineCidImages(substituted, composed.attachments));
+  } catch (err: any) {
+    reply.code(500).header('Content-Type', 'text/html; charset=utf-8').send(
+      `<pre style="padding:24px; font-family:monospace; color:#f87171;">${escapeHtml(err?.message || String(err))}</pre>`
+    );
+  }
+});
+
+// --- Wrapped, recipient-facing ----------------------------------------------
+// These sit outside the admin password (see isPublicPath). A link carries a
+// signed per-viewer token; holding the URL is what grants access, exactly like
+// the unsubscribe link the newsletter already mails.
+
+fastify.get('/wrapped/:year', async (_req: FastifyRequest, reply: FastifyReply) => {
+  // The page is static; it fetches its own data with the token from the query.
+  return reply.type('text/html; charset=utf-8').send(fs.readFileSync(path.join(PUBLIC_DIR, 'wrapped.html'), 'utf8'));
+});
+
+fastify.get('/api/public/wrapped/:year', async (req: FastifyRequest, reply: FastifyReply) => {
+  const year = Number((req.params as { year: string }).year);
+  if (!Number.isInteger(year)) return reply.code(400).send({ error: 'Invalid year' });
+
+  const snap = getWrappedSnapshot(year);
+  if (!snap) return reply.code(404).send({ error: 'not_found' });
+
+  const token = (req.query as { t?: string })?.t;
+  const userId = verifyWrappedToken(year, token);
+  // A bad token is indistinguishable from a missing one on purpose: never
+  // confirm that a given user id exists.
+  if (userId == null) return reply.code(401).send({ error: 'bad_link' });
+
+  const viewer = snap.users.find((u) => u.userId === userId);
+  if (!viewer) return reply.code(404).send({ error: 'no_wrapped' });
+
+  const settings = getSettings();
+  // The viewer's email is theirs and the page never needs it — drop it here
+  // rather than shipping it to the browser.
+  const { email, ...safeViewer } = viewer;
+  return {
+    // Initials come from the server so the page, the email and any future
+    // surface all spell a monogram the same way.
+    viewerInitials: initialsFor(viewer.name),
+    year: snap.year,
+    generatedAt: snap.generatedAt,
+    partial: snap.partial,
+    rangeStart: snap.rangeStart,
+    rangeEnd: snap.rangeEnd,
+    brand: { name: settings.brand_name || 'Pivo', accent: settings.brand_accent || '#e5a00d' },
+    viewer: safeViewer,
+    server: snap.server
+  };
+});
+
+/** Admin helper: the shareable link for one viewer. */
+fastify.get('/api/wrapped/:year/link/:userId', async (req: FastifyRequest, reply: FastifyReply) => {
+  const { year, userId } = req.params as { year: string; userId: string };
+  const y = Number(year);
+  const u = Number(userId);
+  if (!Number.isInteger(y) || !Number.isInteger(u)) return reply.code(400).send({ error: 'Invalid year or user' });
+  const settings = getSettings();
+  return {
+    token: mintWrappedToken(y, u),
+    url: buildWrappedUrl(settings.public_url, y, u),
+    // Says why `url` is empty, rather than leaving the caller to guess.
+    publicUrlConfigured: !!settings.public_url
+  };
+});
+
+fastify.get('/api/wrapped/:year/preflight', async (req: FastifyRequest, reply: FastifyReply) => {
+  const year = Number((req.params as { year: string }).year);
+  if (!Number.isInteger(year)) return reply.code(400).send({ error: 'Invalid year' });
+  // smtp=1 actually opens a connection; the page asks for it explicitly so a
+  // routine page load doesn't hammer the mail server.
+  const checkSmtp = (req.query as { smtp?: string })?.smtp === '1';
+  return runWrappedPreflight(year, { publicDir: PUBLIC_DIR, checkSmtp });
+});
+
+interface WrappedSendBody {
+  subject?: string;
+  recipient_ids?: number[];
+  test_email?: string;
+}
+
+fastify.post<{ Body: WrappedSendBody }>('/api/wrapped/:year/send', async (req, reply) => {
+  const year = Number((req.params as { year: string }).year);
+  if (!Number.isInteger(year)) return reply.code(400).send({ error: 'Invalid year' });
+
+  const snap = getWrappedSnapshot(year);
+  if (!snap) return reply.code(404).send({ error: `No Wrapped snapshot for ${year}. Generate it first.` });
+
+  const body = req.body || ({} as WrappedSendBody);
+  const { recipients, isTest, missing } = buildBroadcastRecipients(body as BroadcastBody);
+  if (missing) return reply.code(400).send({ error: missing });
+  if (recipients.length === 0) return reply.code(400).send({ error: 'No recipients selected' });
+
+  const start = Date.now();
+  const settings = getSettings();
+  try {
+    const composed = await composeWrappedEmail(settings, snap, { subject: body.subject });
+    const result = await sendComposed(settings, composed, recipients);
+    const durationMs = Date.now() - start;
+    const status: 'success' | 'partial' | 'failed' =
+      result.failed === 0 ? 'success' : result.sent === 0 ? 'failed' : 'partial';
+    const message =
+      result.errors.length > 0
+        ? `${result.sent} sent / ${result.failed} failed. ${result.errors.slice(0, 3).join('; ')}`
+        : `${result.sent} sent`;
+
+    if (!isTest) {
+      logSend({
+        recipient_count: recipients.length,
+        status,
+        message,
+        duration_ms: durationMs,
+        kind: 'wrapped',
+        subject: composed.subject
+      });
+    }
+
+    // How many recipients actually matched a Plex viewer — the rest get the
+    // server's year without a personal card, which is worth knowing before
+    // sending to everyone.
+    const matched = recipients.filter((r) => !!composed.personal?.byEmail[(r.email || '').toLowerCase()]).length;
+
+    return {
+      ok: result.failed === 0,
+      ...result,
+      recipientCount: recipients.length,
+      personalized: matched,
+      durationMs,
+      isTest
+    };
+  } catch (err: any) {
+    return reply.code(500).send({ error: err?.message || 'Send failed' });
+  }
+});
 
 // --- Broadcast (one-off email) ---------------------------------------------
 
