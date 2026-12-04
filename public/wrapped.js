@@ -508,18 +508,44 @@ function drawPlayerCard(canvas, d, hideTitles, banner) {
   // The user's supplied banner is included intact, without generative changes.
   if(banner) ctx.drawImage(banner,64,137,872,291);
   else {rect(64,150,872,245,navy);text(d.brand.name,500,290,65,cream,800,'Georgia',700,'center');}
-  // Pinstriped team jersey panel stands in for a portrait, using the viewer's initials.
+  // A classic away jersey: the number is the viewer's actual rank by plays.
   rect(64,430,872,399,'#e5e4d6');
-  ctx.save();ctx.beginPath();ctx.rect(64,430,872,399);ctx.clip();
-  for(let x=70;x<940;x+=28)rule(x,430,x,829,'#a9b2ad55',1);
-  ctx.translate(500,627);ctx.rotate(Math.PI/4);ctx.strokeStyle='#b9c2b6';ctx.lineWidth=2;ctx.strokeRect(-154,-154,308,308);ctx.strokeRect(-143,-143,286,286);ctx.restore();
-  text('HOME CLUB',92,474,15,muted,300,'Arial',700);
-  text('EST. IN YOUR WATCH HISTORY',908,474,14,muted,400,'Arial',700,'right');
-  const initials=(v.name||'?').trim().split(/\s+/).slice(0,2).map(x=>Array.from(x)[0]).join('').toUpperCase();
-  // A two-ink letterpress-style monogram: no invented portrait or mascot.
-  text(initials,505,694,210,cream,530,'Georgia',700,'center');
-  text(initials,500,688,210,navy,530,'Georgia',700,'center');
-  text(hideTitles ? (v.persona||'Plex regular') : (v.aiHeadline||v.persona||'Plex regular'),500,762,30,navy,760,'Georgia',400,'center');
+  text('HOME CLUB',92,467,15,muted,270,'Arial',700);
+  text('RANKED BY PLAYS',908,467,14,muted,300,'Arial',700,'right');
+  function jerseyPath() {
+    ctx.beginPath();
+    [[390,491],[450,478],[468,496],[532,496],[550,478],[610,491],
+      [736,552],[697,625],[641,600],[650,755],[350,755],[359,600],
+      [303,625],[264,552]].forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+    ctx.closePath();
+  }
+  ctx.save();ctx.translate(5,7);jerseyPath();ctx.fillStyle='#18354c18';ctx.fill();ctx.restore();
+  jerseyPath();ctx.fillStyle='#faf6e8';ctx.fill();ctx.strokeStyle=navy;ctx.lineWidth=3;ctx.stroke();
+  ctx.save();jerseyPath();ctx.clip();
+  for(let x=270;x<740;x+=19)rule(x,478,x,758,'#18354c30',1.5);
+  // Ribbed cuffs, collar, and stitched hems keep it recognizably a uniform.
+  rule(274,544,312,621,navy,12);rule(726,544,688,621,navy,12);
+  rule(282,540,320,616,red,3);rule(718,540,680,616,red,3);
+  rule(350,742,650,742,'#18354c55',1);
+  ctx.restore();
+  ctx.beginPath();ctx.moveTo(450,479);ctx.quadraticCurveTo(500,537,550,479);ctx.strokeStyle=navy;ctx.lineWidth=10;ctx.stroke();
+  ctx.beginPath();ctx.moveTo(451,484);ctx.quadraticCurveTo(500,538,549,484);ctx.strokeStyle=red;ctx.lineWidth=3;ctx.stroke();
+  rect(381,535,238,38,'#faf6e8');
+  text(v.name.toUpperCase(),500,564,27,navy,224,'Arial',900,'center');
+  const jerseyNumber = Number.isInteger(v.rank) && v.rank > 0 ? String(v.rank) : '—';
+  // Cream keyline separates the navy athletic numerals from the pinstripes.
+  ctx.font='900 148px Arial';
+  let numberSize=148;
+  while(ctx.measureText(jerseyNumber).width>238 && numberSize>30){numberSize--;ctx.font=`900 ${numberSize}px Arial`;}
+  ctx.textAlign='center';ctx.lineJoin='round';ctx.strokeStyle='#faf6e8';ctx.lineWidth=10;
+  ctx.strokeText(jerseyNumber,500,716);ctx.fillStyle=navy;ctx.fillText(jerseyNumber,500,716);ctx.textAlign='left';
+  // Sleeve patch uses the camera portion of the owner's supplied banner.
+  if(banner) {
+    ctx.save();ctx.beginPath();ctx.arc(668,563,25,0,Math.PI*2);ctx.clip();
+    ctx.fillStyle=navy;ctx.fill();ctx.drawImage(banner,60,153,370,414,644,537,48,54);ctx.restore();
+    ctx.beginPath();ctx.arc(668,563,25,0,Math.PI*2);ctx.strokeStyle=navy;ctx.lineWidth=2;ctx.stroke();
+  }
+  text(`SERVER RANK ${jerseyNumber}  /  ${v.activeViewers} VIEWERS`,500,785,17,navy,760,'Arial',700,'center');
   // Pennant tab and nameplate, like a traditional team set.
   ctx.beginPath();ctx.moveTo(64,804);ctx.lineTo(936,804);ctx.lineTo(936,893);ctx.lineTo(64,893);ctx.closePath();ctx.fillStyle=red;ctx.fill();
   text(v.name.toUpperCase(),91,866,51,cream,700,'Arial',900);

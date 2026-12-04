@@ -37,6 +37,7 @@ import { computeWrappedSnapshot } from './wrapped.js';
 import { composeWrappedEmail } from './email/wrapped.js';
 import { buildWrappedUrl, mintWrappedToken, verifyWrappedToken } from './wrapped-links.js';
 import { initialsFor } from './monogram.js';
+import { runWrappedPreflight } from './wrapped-preflight.js';
 import type { Settings } from './types.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -567,6 +568,15 @@ fastify.get('/api/wrapped/:year/link/:userId', async (req: FastifyRequest, reply
     // Says why `url` is empty, rather than leaving the caller to guess.
     publicUrlConfigured: !!settings.public_url
   };
+});
+
+fastify.get('/api/wrapped/:year/preflight', async (req: FastifyRequest, reply: FastifyReply) => {
+  const year = Number((req.params as { year: string }).year);
+  if (!Number.isInteger(year)) return reply.code(400).send({ error: 'Invalid year' });
+  // smtp=1 actually opens a connection; the page asks for it explicitly so a
+  // routine page load doesn't hammer the mail server.
+  const checkSmtp = (req.query as { smtp?: string })?.smtp === '1';
+  return runWrappedPreflight(year, { publicDir: PUBLIC_DIR, checkSmtp });
 });
 
 interface WrappedSendBody {

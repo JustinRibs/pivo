@@ -80,6 +80,10 @@
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
               Schedule
             </a>
+            <a href="#/wrapped" class="nav-link" data-page="wrapped">
+              <svg viewBox="0 0 24 24"><path d="M20 7h-3.2a3 3 0 10-4.8-3 3 3 0 10-4.8 3H4a1 1 0 00-1 1v3h18V8a1 1 0 00-1-1zM4 20a1 1 0 001 1h6v-9H4v8zm9 1h6a1 1 0 001-1v-8h-7v9z"/></svg>
+              Annual Wrapped
+            </a>
             <a href="#/recipients" class="nav-link" data-page="recipients">
               <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               Recipients
@@ -854,6 +858,76 @@
                     <th></th>
                   </tr>
                 </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- ============================== Annual Wrapped ====================== -->
+          <section class="page" data-page="wrapped">
+            <div class="card">
+              <h2>Flight check</h2>
+              <p class="hint">Everything that has to be true before the year-end edition goes out. Run this first.</p>
+              <div class="actions">
+                <label>Year
+                  <input id="wrapped-year" type="number" min="2000" max="2100" step="1" style="width:7em" />
+                </label>
+                <button id="wrapped-preflight-btn" class="btn btn-primary">Run flight check</button>
+                <label class="checkbox" style="margin-left:4px">
+                  <input id="wrapped-preflight-smtp" type="checkbox" />
+                  <span>Also connect to the mail server</span>
+                </label>
+              </div>
+              <span id="wrapped-preflight-status" class="hint"></span>
+              <div id="wrapped-preflight-verdict" class="preflight-verdict" hidden></div>
+              <ul id="wrapped-preflight-list" class="preflight-list"></ul>
+            </div>
+
+            <div class="card">
+              <h2>The snapshot</h2>
+              <p class="hint">
+                A snapshot freezes the year's numbers once. The email and the web page both read it, so they can never
+                disagree and a Tautulli outage later cannot break a link you already mailed.
+                <strong>Regenerating is what picks up new cards.</strong>
+              </p>
+              <div class="actions">
+                <button id="wrapped-generate-btn" class="btn">Generate / regenerate</button>
+                <button id="wrapped-refresh-btn" class="btn btn-ghost">Refresh</button>
+              </div>
+              <span id="wrapped-generate-status" class="hint"></span>
+              <div id="wrapped-summary" class="hint"></div>
+            </div>
+
+            <div class="card">
+              <h2>Preview &amp; send</h2>
+              <div class="actions">
+                <button id="wrapped-preview-btn" class="btn">Refresh preview</button>
+                <input id="wrapped-test-email" type="email" placeholder="you@example.com" />
+                <button id="wrapped-test-btn" class="btn">Send test to me</button>
+                <button id="wrapped-send-btn" class="btn btn-primary">Send to all active recipients</button>
+                <div class="device-toggle" data-preview="wrapped" role="group" aria-label="Preview width">
+                  <button class="btn btn-ghost device-btn active" type="button" data-device="desktop">Desktop</button>
+                  <button class="btn btn-ghost device-btn" type="button" data-device="mobile">Mobile</button>
+                </div>
+              </div>
+              <span id="wrapped-send-status" class="hint"></span>
+              <div class="preview-wrap">
+                <iframe id="wrapped-preview-frame" title="Wrapped email preview"></iframe>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>Viewer links</h2>
+              <p class="hint">
+                Each viewer's page is reached by a signed link — holding the URL is what grants access, exactly like the
+                unsubscribe link. Handy for checking one yourself, or re-sending to someone who lost theirs.
+              </p>
+              <div class="actions">
+                <button id="wrapped-links-btn" class="btn">Load viewer links</button>
+              </div>
+              <span id="wrapped-links-status" class="hint"></span>
+              <table class="table" id="wrapped-links-table" hidden>
+                <thead><tr><th>Viewer</th><th>Watched</th><th>Link</th><th></th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>

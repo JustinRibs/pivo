@@ -398,7 +398,9 @@ function bindSectionOrder() {
 
 function bindDeviceToggles() {
   for (const group of $$('.device-toggle')) {
-    const frame = group.dataset.preview === 'bc' ? $('#bc-preview-frame') : $('#preview-frame');
+    // Map by name so a new preview pane only has to name its own iframe.
+    const FRAMES = { bc: '#bc-preview-frame', wrapped: '#wrapped-preview-frame', main: '#preview-frame' };
+    const frame = $(FRAMES[group.dataset.preview] || FRAMES.main);
     group.addEventListener('click', (e) => {
       const btn = e.target.closest('.device-btn');
       if (!btn || !frame) return;
@@ -422,6 +424,7 @@ const PAGES = {
   images:     { title: 'Image hosting',   sub: 'Host posters on Cloudinary instead of attaching them to each email.' },
   smtp:       { title: 'Email (SMTP)',    sub: 'Delivery credentials, sender identity, and unsubscribe links.' },
   schedule:   { title: 'Schedule',        sub: 'When each edition goes out, and its subject line.' },
+  wrapped:    { title: 'Annual Wrapped', sub: 'Build the year-end edition, check the links, and send it.' },
   recipients: { title: 'Recipients',      sub: 'Manage your subscriber list, or import it from Plex.' },
   preview:    { title: 'Preview & send',  sub: 'See the next edition exactly as recipients will, then send it.' },
   compose:    { title: 'Compose',         sub: 'One-off broadcasts with the same branding shell.' },
@@ -449,6 +452,7 @@ function route() {
   if (page === 'dashboard') loadDashboard();
   if (page === 'history') loadHistory();
   if (page === 'ai') loadAiUsage();
+  if (page === 'wrapped') loadWrapped();
   if (page === 'preview' && !previewLoaded) {
     previewLoaded = true; // composing the newsletter is expensive — only render once visited
     refreshPreview();
@@ -1053,6 +1057,219 @@ function bindAiUsage() {
   });
 }
 
+// --- Annual Wrapped -----------------------------------------------------------
+
+let wrappedYearTouched = false;
+
+function wrappedYear() {
+  const v = Number($('#wrapped-year').value);
+  return Number.isInteger(v) && v > 1999 ? v : new Date().getFullYear();
+}
+
+/** Loads the year list and whatever snapshot the chosen year has. */
+async function loadWrapped() {
+  const input = $('#wrapped-year');
+  if (!wrappedYearTouched && !input.value) {
+    // Default to the most recent snapshot, else this year.
+    try {
+      // /api/wrapped returns rows ({ year, generatedAt, users }), not bare years.
+      const years = await api('/api/wrapped');
+      const nums = (Array.isArray(years) ? years : []).map((y) => Number(y && y.year !== undefined ? y.year : y))
+        .filter(Number.isInteger);
+      input.value = nums.length ? Math.max(...nums) : new Date().getFullYear();
+    } catch {
+      input.value = new Date().getFullYear();
+    }
+  }
+  await loadWrappedSummary();
+}
+
+async function loadWrappedSummary() {
+  const box = $('#wrapped-summary');
+  box.textContent = 'Loading…';
+  try {
+    const snap = await api(`/api/wrapped/${wrappedYear()}`);
+    const when = new Date(snap.generatedAt);
+    box.innerHTML = `<strong>${snap.users.length} viewers</strong> · ${snap.server.watched} · ${snap.server.plays.toLocaleString()} plays
+      · covers ${snap.rangeStart} to ${snap.rangeEnd}${snap.partial ? ' <em>(partial year)</em>' : ''}
+      · generated ${when.toLocaleString()}`;
+  } catch (err) {
+    box.textContent = err.message === 'not_found'
+      ? 'No snapshot for this year yet — press Generate.'
+      : `Could not load: ${err.message}`;
+  }
+}
+
+function preflightIcon(status) {
+  if (status === 'pass') return '✓';
+  if (status === 'warn') return '!';
+  return '✕';
+}
+
+async function runPreflight() {
+  const list = $('#wrapped-preflight-list');
+  const verdict = $('#wrapped-preflight-verdict');
+  const smtp = $('#wrapped-preflight-smtp').checked ? '?smtp=1' : '';
+  list.innerHTML = '';
+  verdict.hidden = true;
+  setStatus('#wrapped-preflight-status', smtp ? 'Checking, including the mail server…' : 'Checking…');
+  try {
+    const r = await api(`/api/wrapped/${wrappedYear()}/preflight${smtp}`);
+    const fails = r.checks.filter((c) => c.status === 'fail').length;
+    const warns = r.checks.filter((c) => c.status === 'warn').length;
+
+    verdict.hidden = false;
+    verdict.className = `preflight-verdict ${r.ready ? (warns ? 'is-warn' : 'is-pass') : 'is-fail'}`;
+    verdict.textContent = r.ready
+      ? warns
+        ? `Clear to send, with ${warns} thing${warns === 1 ? '' : 's'} worth a look.`
+        : 'Everything checks out. Clear to send.'
+      : `Not ready — ${fails} blocking problem${fails === 1 ? '' : 's'}.`;
+
+    list.innerHTML = r.checks.map((c) => `
+      <li class="preflight-item is-${c.status}">
+        <span class="preflight-mark" aria-hidden="true">${preflightIcon(c.status)}</span>
+        <div>
+          <strong>${escapeHtml(c.label)}</strong>
+          <span class="sr-only">${c.status}</span>
+          <p>${escapeHtml(c.detail)}</p>
+          ${c.fix ? `<p class="preflight-fix">${escapeHtml(c.fix)}</p>` : ''}
+        </div>
+      </li>`).join('');
+    setStatus('#wrapped-preflight-status', '', '');
+  } catch (err) {
+    setStatus('#wrapped-preflight-status', `Check failed: ${err.message}`, 'error');
+  }
+}
+
+async function wrappedPreview() {
+  setStatus('#wrapped-send-status', 'Rendering preview…');
+  try {
+    const html = await api(`/api/wrapped/${wrappedYear()}/preview`);
+    const frame = $('#wrapped-preview-frame');
+    frame.srcdoc = html;
+    setStatus('#wrapped-send-status', '', '');
+  } catch (err) {
+    setStatus('#wrapped-send-status', `Preview failed: ${err.message}`, 'error');
+  }
+}
+
+async function loadWrappedLinks() {
+  const table = $('#wrapped-links-table');
+  const body = table.querySelector('tbody');
+  setStatus('#wrapped-links-status', 'Loading…');
+  try {
+    const year = wrappedYear();
+    const snap = await api(`/api/wrapped/${year}`);
+    const rows = await Promise.all(snap.users.map(async (u) => {
+      const link = await api(`/api/wrapped/${year}/link/${u.userId}`);
+      return { name: u.name, watched: u.watched, url: link.url, token: link.token, configured: link.publicUrlConfigured };
+    }));
+    body.innerHTML = rows.map((r) => `
+      <tr>
+        <td>${escapeHtml(r.name)}</td>
+        <td>${escapeHtml(r.watched)}</td>
+        <td class="wrapped-link-cell">${r.url
+          ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.url)}</a>`
+          : '<em>No public URL set — this link cannot be built.</em>'}</td>
+        <td>${r.url ? `<button class="btn btn-ghost" data-copy="${escapeHtml(r.url)}">Copy</button>` : ''}</td>
+      </tr>`).join('');
+    table.hidden = false;
+    const missing = rows.some((r) => !r.configured);
+    setStatus('#wrapped-links-status',
+      missing ? 'Set a public URL on the Email (SMTP) page to build real links.' : `${rows.length} viewers.`,
+      missing ? 'error' : 'success');
+  } catch (err) {
+    setStatus('#wrapped-links-status', `Could not load: ${err.message}`, 'error');
+  }
+}
+
+function bindWrappedActions() {
+  $('#wrapped-year').addEventListener('change', () => { wrappedYearTouched = true; loadWrappedSummary(); });
+  $('#wrapped-refresh-btn').addEventListener('click', loadWrappedSummary);
+  $('#wrapped-preflight-btn').addEventListener('click', runPreflight);
+  $('#wrapped-preview-btn').addEventListener('click', wrappedPreview);
+  $('#wrapped-links-btn').addEventListener('click', loadWrappedLinks);
+
+  $('#wrapped-generate-btn').addEventListener('click', async () => {
+    const year = wrappedYear();
+    if (!confirm(`Build the ${year} snapshot from Tautulli? This replaces any existing one for that year.`)) return;
+    setStatus('#wrapped-generate-status', 'Reading a year of history — this can take a minute…');
+    try {
+      const r = await api(`/api/wrapped/${year}/generate`, { method: 'POST' });
+      setStatus('#wrapped-generate-status',
+        `Built: ${r.users ?? r.snapshot?.users?.length ?? '?'} viewers.`, 'success');
+      await loadWrappedSummary();
+      await runPreflight();
+    } catch (err) {
+      setStatus('#wrapped-generate-status', `Failed: ${err.message}`, 'error');
+    }
+  });
+
+  $('#wrapped-test-btn').addEventListener('click', async () => {
+    const email = $('#wrapped-test-email').value.trim();
+    if (!email) { alert('Enter an email first'); return; }
+    setStatus('#wrapped-send-status', 'Sending test…');
+    try {
+      const r = await api(`/api/wrapped/${wrappedYear()}/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ test_email: email })
+      });
+      setStatus('#wrapped-send-status', r.ok ? `Test sent to ${email}.` : `Failed: ${(r.errors || []).join('; ')}`,
+        r.ok ? 'success' : 'error');
+    } catch (err) {
+      setStatus('#wrapped-send-status', `Failed: ${err.message}`, 'error');
+    }
+  });
+
+  $('#wrapped-send-btn').addEventListener('click', async () => {
+    const year = wrappedYear();
+    // Check before sending rather than after: an empty public URL mails dead
+    // links to everyone, and there is no recalling it.
+    setStatus('#wrapped-send-status', 'Running the flight check first…');
+    let report;
+    try {
+      report = await api(`/api/wrapped/${year}/preflight`);
+    } catch (err) {
+      setStatus('#wrapped-send-status', `Could not run the flight check: ${err.message}`, 'error');
+      return;
+    }
+    if (!report.ready) {
+      await runPreflight();
+      setStatus('#wrapped-send-status', 'Blocked: the flight check found problems. Fix those first.', 'error');
+      return;
+    }
+    if (!confirm(`Send the ${year} Wrapped to all ${report.counts.recipients} active recipients now? This cannot be undone.`)) {
+      setStatus('#wrapped-send-status', '', '');
+      return;
+    }
+    setStatus('#wrapped-send-status', 'Sending…');
+    try {
+      const r = await api(`/api/wrapped/${year}/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
+      });
+      setStatus('#wrapped-send-status',
+        r.ok
+          ? `Sent to ${r.sent} recipient${r.sent === 1 ? '' : 's'}, ${r.personalized} with a personal card (${r.durationMs}ms).`
+          : `Sent ${r.sent}, failed ${r.failed}: ${(r.errors || []).slice(0, 2).join('; ')}`,
+        r.ok ? 'success' : 'error');
+    } catch (err) {
+      setStatus('#wrapped-send-status', `Failed: ${err.message}`, 'error');
+    }
+  });
+
+  // Copy buttons are created with the link rows, so delegate.
+  $('#wrapped-links-table').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-copy]');
+    if (!btn) return;
+    navigator.clipboard.writeText(btn.dataset.copy).then(
+      () => { btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1500); },
+      () => setStatus('#wrapped-links-status', 'Could not copy to the clipboard.', 'error')
+    );
+  });
+}
+
 (async function init() {
   bindNav();
   bindFieldHandlers();
@@ -1061,6 +1278,7 @@ function bindAiUsage() {
   bindSectionOrder();
   bindDeviceToggles();
   bindAiUsage();
+  bindWrappedActions();
   try {
     const s = await api('/api/settings');
     applySettings(s);
