@@ -401,6 +401,13 @@ export interface WrappedServerStats {
  * silently switched between them would look like the numbers changed.
  */
 export interface WrappedSnapshot {
+  /**
+   * True when Tautulli's user lookup failed while this snapshot was built.
+   * Viewer emails come from that call, so the snapshot still has correct
+   * numbers but nothing to match recipients against — which otherwise looks
+   * like a mysteriously empty personalisation rather than an outage.
+   */
+  userLookupFailed?: boolean;
   year: number;
   generatedAt: string;
   grouping: 'grouped' | 'ungrouped';
