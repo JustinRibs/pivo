@@ -56,7 +56,7 @@ export async function computeWrappedSnapshot(
   const rangeEnd = now < yearEnd ? now : yearEnd;
 
   const rows = await tautulli.getHistoryRange({ start: yearStart, end: rangeEnd, grouping });
-  const { names, emails } = await buildUserNameResolver(tautulli);
+  const { names, emails, failed: userLookupFailed } = await buildUserNameResolver(tautulli);
 
   // The earliest row we actually hold tells us whether the year is complete.
   // A server that only started logging in March should say so rather than
@@ -75,6 +75,7 @@ export async function computeWrappedSnapshot(
     rangeStart: isoDate(partial ? observedStart : yearStart),
     rangeEnd: isoDate(rangeEnd),
     partial,
+    userLookupFailed,
     server: computeServerStats(rows, names),
     users: computeUserStats(rows, names, emails, minPlays)
   };
@@ -354,9 +355,10 @@ type UserEmailLookup = Map<number, string>;
  */
 async function buildUserNameResolver(
   tautulli: TautulliClient
-): Promise<{ names: UserNameResolver; emails: UserEmailLookup }> {
+): Promise<{ names: UserNameResolver; emails: UserEmailLookup; failed: boolean }> {
   const byId = new Map<number, string>();
   const emails: UserEmailLookup = new Map();
+  let failed = false;
   try {
     const users = await tautulli.getUsers();
     const nameByEmail = new Map<string, string>();
@@ -373,13 +375,17 @@ async function buildUserNameResolver(
       if (email) emails.set(Number(u.user_id), email);
     }
   } catch (err) {
+    // Recorded on the snapshot, not just logged: without it a snapshot built
+    // during a Tautulli outage is indistinguishable from one where nobody has
+    // an email on file.
+    failed = true;
     console.warn('Wrapped: failed to map Plex users to recipients:', err);
   }
   const names: UserNameResolver = (userId, fallback) =>
     (userId == null ? undefined : byId.get(Number(userId)))?.trim() ||
     (fallback || '').trim() ||
     (userId != null ? `User ${userId}` : 'Someone');
-  return { names, emails };
+  return { names, emails, failed };
 }
 
 function historyUserName(r: HistoryRow, names: UserNameResolver): string {
