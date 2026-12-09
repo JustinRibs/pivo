@@ -239,8 +239,24 @@ export async function runWrappedPreflight(
     add({ id: 'smtp', label: 'SMTP', status: 'pass', detail: `${s.smtp_host} configured (not contacted).` });
   }
 
-  if (!s.smtp_from_email && !s.smtp_user) {
+  // Shown even when it is fine. The address recipients see, and the domain that
+  // has to be the one your provider signs for, are worth a glance before twenty
+  // emails go out — a silent pass tells you nothing you can check.
+  const fromAddr = (s.smtp_from_email || s.smtp_user || '').trim();
+  if (!fromAddr) {
     add({ id: 'from', label: 'From address', status: 'fail', detail: 'No sender address set.', fix: 'Set it on the Email (SMTP) page.' });
+  } else {
+    const named = s.smtp_from_name ? `${s.smtp_from_name} <${fromAddr}>` : fromAddr;
+    const domain = fromAddr.split('@')[1] || '';
+    add({
+      id: 'from',
+      label: 'From address',
+      status: 'pass',
+      detail: `Sending as ${named}.`,
+      fix: domain
+        ? `Recipients' spam filters check that ${domain} authorises your provider to send for it. Mail one to yourself and confirm SPF, DKIM and DMARC all pass before the real send.`
+        : undefined
+    });
   }
 
   // --- The page's own assets -------------------------------------------------
