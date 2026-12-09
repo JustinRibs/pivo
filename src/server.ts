@@ -467,6 +467,10 @@ fastify.post('/api/wrapped/:year/generate', async (req: FastifyRequest, reply: F
       plays: snap.server.plays,
       watched: snap.server.watched,
       viewers: snap.users.length,
+      viewersWithEmail: snap.users.filter((u) => u.email).length,
+      // Surfaced so the admin can say so straight away: without it a snapshot
+      // built during a Tautulli outage looks perfect but can personalise nothing.
+      userLookupFailed: !!snap.userLookupFailed,
       durationMs: Date.now() - started
     };
   } catch (err: any) {
