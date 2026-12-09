@@ -163,37 +163,42 @@ export async function runWrappedPreflight(
       status: 'pass',
       detail: `${recipients.length} active.`
     });
-    // Two very different faults both end in "nothing matched", and they need
-    // opposite fixes, so say which one this is. If the snapshot carries no
-    // emails at all, the Tautulli get_users call failed when it was generated
-    // (it is caught and only warned about, so the snapshot saved looking fine)
-    // — and regenerating alone will not help until Tautulli answers.
-    const snapshotHasEmails = viewerEmails.size > 0;
-    add({
-      id: 'matching',
-      label: 'Personal cards',
-      status: personalized === 0 ? 'fail' : unmatched > 0 ? 'warn' : 'pass',
-      detail:
-        personalized === 0
-          ? snapshotHasEmails
-            ? `None of your ${recipients.length} active recipients matches any of the ${viewerEmails.size} viewer emails in the snapshot, so nobody gets a personal card.`
-            : snapshot!.userLookupFailed
-              ? `Tautulli's user lookup failed while this snapshot was built, so it carries no viewer emails (0 of ${snapshot!.users.length}) and nothing can be matched.`
-              : `The snapshot carries no viewer emails at all (0 of ${snapshot!.users.length}), so there is nothing to match recipients against.`
-          : `${personalized} of ${recipients.length} match a viewer${
-              unmatched ? `; ${unmatched} would get the server recap only` : ''
-            }.`,
-      fix:
-        personalized === 0
-          ? snapshotHasEmails
-            ? 'The addresses differ between your recipient list and Plex. Compare the two — "Import from Plex" on the Recipients page adds people using the exact addresses Tautulli reports.'
-            : snapshot!.userLookupFailed
-              ? 'Confirm Tautulli is reachable and its API key is valid, then regenerate. The numbers in this snapshot are fine — only the email mapping is missing.'
-              : 'Check that your Tautulli users have emails on file (Tautulli → Users), then regenerate.'
-          : unmatched > 0
-            ? 'That is fine for people without a Plex account — just check it is not a typo.'
-            : undefined
-    });
+    // With no snapshot there is nothing to match against, and the snapshot
+    // check above already says so. Reporting "nobody matches" here as well
+    // would point at the recipient list, which is not the problem.
+    if (snapshot) {
+      // Two very different faults both end in "nothing matched", and they need
+      // opposite fixes, so say which one this is. If the snapshot carries no
+      // emails at all, the Tautulli get_users call failed when it was
+      // generated (it is caught and only warned about, so the snapshot saved
+      // looking fine) — and regenerating will not help until Tautulli answers.
+      const snapshotHasEmails = viewerEmails.size > 0;
+      add({
+        id: 'matching',
+        label: 'Personal cards',
+        status: personalized === 0 ? 'fail' : unmatched > 0 ? 'warn' : 'pass',
+        detail:
+          personalized === 0
+            ? snapshotHasEmails
+              ? `None of your ${recipients.length} active recipients matches any of the ${viewerEmails.size} viewer emails in the snapshot, so nobody gets a personal card.`
+              : snapshot.userLookupFailed
+                ? `Tautulli's user lookup failed while this snapshot was built, so it carries no viewer emails (0 of ${snapshot.users.length}) and nothing can be matched.`
+                : `The snapshot carries no viewer emails at all (0 of ${snapshot.users.length}), so there is nothing to match recipients against.`
+            : `${personalized} of ${recipients.length} match a viewer${
+                unmatched ? `; ${unmatched} would get the server recap only` : ''
+              }.`,
+        fix:
+          personalized === 0
+            ? snapshotHasEmails
+              ? 'The addresses differ between your recipient list and Plex. Compare the two — "Import from Plex" on the Recipients page adds people using the exact addresses Tautulli reports.'
+              : snapshot.userLookupFailed
+                ? 'Confirm Tautulli is reachable and its API key is valid, then regenerate. The numbers in this snapshot are fine — only the email mapping is missing.'
+                : 'Check that your Tautulli users have emails on file (Tautulli → Users), then regenerate.'
+            : unmatched > 0
+              ? 'That is fine for people without a Plex account — just check it is not a typo.'
+              : undefined
+      });
+    }
   }
 
   // Viewers with no active recipient never receive their own Wrapped.
