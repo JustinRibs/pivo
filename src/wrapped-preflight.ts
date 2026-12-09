@@ -34,6 +34,53 @@ export interface PreflightReport {
 /** Fields the current engine produces. A snapshot without them predates the code. */
 const EXPECTED_FIELDS = ['longestStreak', 'funComparison', 'discoveries', 'badges'] as const;
 
+
+/**
+ * What a recipient's browser actually gets. Everything else in this file reads
+ * local state, which cannot see a gateway sitting in front of the app: with
+ * Cloudflare Access or similar, the app is healthy and the links are correct
+ * and every viewer still lands on a login page.
+ *
+ * A pass is weaker evidence than a failure. This runs from the server, which
+ * may reach its own hostname by internal DNS and never traverse the gateway at
+ * all, so reaching the page here does not prove an outside viewer can.
+ */
+async function probePublic(url: string): Promise<{
+  ok: boolean;
+  status?: number;
+  gated?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(6000),
+      headers: { accept: 'application/json, text/html' }
+    });
+    // An access gateway answers 200 with its own login page, so status alone
+    // proves nothing — where the request ended up is what tells you.
+    const landed = new URL(res.url || url).hostname;
+    const expected = new URL(url).hostname;
+    if (landed !== expected) {
+      return { ok: false, status: res.status, gated: landed };
+    }
+    if (!res.ok) return { ok: false, status: res.status };
+    const body = await res.text();
+    try {
+      const json = JSON.parse(body);
+      if (json && (json.viewer || json.server)) return { ok: true, status: res.status };
+    } catch {
+      /* not JSON — fall through to the marker check below */
+    }
+    if (/cloudflareaccess|cf-access|Sign in with|authenticate/i.test(body)) {
+      return { ok: false, status: res.status, gated: 'a sign-in page' };
+    }
+    return { ok: false, status: res.status, error: 'The response was not the Wrapped data.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.name === 'TimeoutError' ? 'timed out after 6s' : err?.message || 'request failed' };
+  }
+}
+
 export async function runWrappedPreflight(
   year: number,
   opts: { publicDir: string; checkSmtp?: boolean } = { publicDir: '' }
@@ -141,6 +188,36 @@ export async function runWrappedPreflight(
     );
   }
 
+  // --- Can an outside viewer actually load it? -------------------------------
+  // Only worth asking once the URL is real; a localhost URL has already failed
+  // above for a different reason.
+  const probeable =
+    !!publicUrl &&
+    /^https?:\/\//i.test(publicUrl) &&
+    !/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(publicUrl);
+  if (probeable && snapshot?.users.length) {
+    const sample = snapshot.users[0];
+    const token = mintWrappedToken(year, sample.userId);
+    const base = publicUrl.replace(/\/+$/, '');
+    const dataUrl = `${base}/api/public/wrapped/${year}?t=${encodeURIComponent(token)}`;
+    const r = await probePublic(dataUrl);
+    add({
+      id: 'reachable',
+      label: 'Public access',
+      status: r.ok ? 'pass' : 'fail',
+      detail: r.ok
+        ? 'A signed link loaded its data from outside the admin login.'
+        : r.gated
+          ? `The request ended at ${r.gated} instead of your site, so something in front of the app is intercepting it. Every viewer would meet that page rather than their Wrapped.`
+          : r.error
+            ? `Could not load a signed link: ${r.error}.`
+            : `A signed link returned ${r.status} instead of the Wrapped data.`,
+      fix: r.ok
+        ? undefined
+        : 'If you run Cloudflare Access or a similar gateway, add a bypass for /wrapped, /api/public and /unsubscribe — the same way /unsubscribe already has one.'
+    });
+  }
+
   // --- Who actually gets it --------------------------------------------------
   const viewerEmails = new Set(
     (snapshot?.users || []).map((u) => (u.email || '').trim().toLowerCase()).filter(Boolean)
@@ -239,8 +316,24 @@ export async function runWrappedPreflight(
     add({ id: 'smtp', label: 'SMTP', status: 'pass', detail: `${s.smtp_host} configured (not contacted).` });
   }
 
-  if (!s.smtp_from_email && !s.smtp_user) {
+  // Shown even when it is fine. The address recipients see, and the domain that
+  // has to be the one your provider signs for, are worth a glance before twenty
+  // emails go out — a silent pass tells you nothing you can check.
+  const fromAddr = (s.smtp_from_email || s.smtp_user || '').trim();
+  if (!fromAddr) {
     add({ id: 'from', label: 'From address', status: 'fail', detail: 'No sender address set.', fix: 'Set it on the Email (SMTP) page.' });
+  } else {
+    const named = s.smtp_from_name ? `${s.smtp_from_name} <${fromAddr}>` : fromAddr;
+    const domain = fromAddr.split('@')[1] || '';
+    add({
+      id: 'from',
+      label: 'From address',
+      status: 'pass',
+      detail: `Sending as ${named}.`,
+      fix: domain
+        ? `Recipients' spam filters check that ${domain} authorises your provider to send for it. Mail one to yourself and confirm SPF, DKIM and DMARC all pass before the real send.`
+        : undefined
+    });
   }
 
   // --- The page's own assets -------------------------------------------------

@@ -39,7 +39,7 @@ const SANS = `Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helv
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export interface WrappedEmailOptions {
-  /** Overrides the default "Your {year} Wrapped is here" subject. */
+  /** Overrides the default "Your {year} on {brand}" subject. */
   subject?: string;
   /** Deep link to the web edition. Falls back to settings.public_url. */
   siteUrl?: string;
@@ -84,12 +84,22 @@ export async function composeWrappedEmail(
     : undefined;
 
   return {
-    subject: opts.subject || `Your ${snapshot.year} Wrapped is here`,
+    subject: opts.subject || defaultWrappedSubject(settings, snapshot.year),
     html: result.html,
     text: buildWrappedText(settings, snapshot),
     attachments,
     personal: { byEmail, sample }
   };
+}
+
+/**
+ * Named after the server rather than the feature: recipients recognise
+ * "Plex De Ribs", not "Wrapped". Deliberately plain — no capitals, punctuation
+ * or urgency, which is what filters weigh when sorting mail into Promotions.
+ */
+export function defaultWrappedSubject(settings: Settings, year: number): string {
+  const brand = (settings.brand_name || '').trim();
+  return brand ? `Your ${year} on ${brand}` : `Your ${year} in review`;
 }
 
 // --- Shell -------------------------------------------------------------------
