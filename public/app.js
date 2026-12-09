@@ -1081,7 +1081,7 @@ async function loadWrapped() {
       input.value = new Date().getFullYear();
     }
   }
-  await loadWrappedSummary();
+  await Promise.all([loadWrappedSummary(), prefillWrappedSubject()]);
 }
 
 async function loadWrappedSummary() {
@@ -1154,6 +1154,18 @@ async function wrappedPreview() {
   }
 }
 
+async function prefillWrappedSubject() {
+  const input = $('#wrapped-subject');
+  if (!input || input.value.trim()) return; // never clobber something typed
+  try {
+    const s = await api('/api/settings');
+    const brand = (s.brand_name || '').trim();
+    input.value = brand ? `Your ${wrappedYear()} on ${brand}` : `Your ${wrappedYear()} in review`;
+  } catch {
+    // Leaving it blank is safe: the server falls back to the same default.
+  }
+}
+
 async function loadWrappedLinks() {
   const table = $('#wrapped-links-table');
   const body = table.querySelector('tbody');
@@ -1185,6 +1197,13 @@ async function loadWrappedLinks() {
 }
 
 function bindWrappedActions() {
+  // One source for all three paths, so a preview never shows a subject the
+  // send would not use. Blank means "let the server pick its default".
+  const typedSubject = () => {
+    const v = ($('#wrapped-subject')?.value || '').trim();
+    return v ? { subject: v } : {};
+  };
+
   $('#wrapped-year').addEventListener('change', () => { wrappedYearTouched = true; loadWrappedSummary(); });
   $('#wrapped-refresh-btn').addEventListener('click', loadWrappedSummary);
   $('#wrapped-preflight-btn').addEventListener('click', runPreflight);
@@ -1224,7 +1243,7 @@ function bindWrappedActions() {
       const r = await api(`/api/wrapped/${wrappedYear()}/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ test_email: email })
+        body: JSON.stringify({ test_email: email, ...typedSubject() })
       });
       setStatus('#wrapped-send-status', r.ok ? `Test sent to ${email}.` : `Failed: ${(r.errors || []).join('; ')}`,
         r.ok ? 'success' : 'error');
@@ -1257,7 +1276,7 @@ function bindWrappedActions() {
     setStatus('#wrapped-send-status', 'Sending…');
     try {
       const r = await api(`/api/wrapped/${year}/send`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(typedSubject())
       });
       setStatus('#wrapped-send-status',
         r.ok
