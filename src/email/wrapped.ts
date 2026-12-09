@@ -294,7 +294,7 @@ function renderPersonalCard(u: WrappedUserStats, snap: WrappedSnapshot, accent: 
   if (u.firstPlay) {
     notes.push(`You opened the year with <span style="color:${text}; font-weight:600;">${esc(u.firstPlay.title)}</span>.`);
   }
-  if (u.discoveries?.length) notes.push('Your discoveries and awards are waiting in your full Wrapped.');
+  if (u.discoveries?.length) notes.push('Your discoveries are waiting in your full Wrapped.');
   if (notes.length) {
     rows.push(`<tr><td style="padding:22px 0 0 0; font-family:${SANS}; color:${muted}; font-size:13px; line-height:1.85;">${notes.join('<br />')}</td></tr>`);
   }

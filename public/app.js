@@ -1197,8 +1197,18 @@ function bindWrappedActions() {
     setStatus('#wrapped-generate-status', 'Reading a year of history — this can take a minute…');
     try {
       const r = await api(`/api/wrapped/${year}/generate`, { method: 'POST' });
+      // A snapshot with no viewer emails personalises nothing, and that is not
+      // obvious from the numbers, so it is called out rather than left to the
+      // flight check further down the page.
+      const noEmails = r.viewersWithEmail === 0;
       setStatus('#wrapped-generate-status',
-        `Built: ${r.users ?? r.snapshot?.users?.length ?? '?'} viewers.`, 'success');
+        `Built ${r.viewers} viewers · ${r.watched} · ${Number(r.plays).toLocaleString()} plays in ${(r.durationMs / 1000).toFixed(1)}s.`
+        + (r.userLookupFailed
+            ? ' Tautulli\u2019s user lookup failed, so nobody can be matched to a recipient — check Tautulli and build again.'
+            : noEmails
+              ? ' No viewer emails came back from Tautulli, so nobody can be matched to a recipient.'
+              : ` ${r.viewersWithEmail} with an email.`),
+        r.userLookupFailed || noEmails ? 'error' : 'success');
       await loadWrappedSummary();
       await runPreflight();
     } catch (err) {

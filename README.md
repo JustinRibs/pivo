@@ -210,10 +210,9 @@ If this project saved you some time, a tip is always appreciated — totally opt
 
 ## Interactive annual Wrapped
 
-Newly generated annual snapshots include early discoveries,
-earned badges, and server awards. The web edition adds guess-before-reveal questions,
-award envelopes, and a downloadable PNG player card. The card's privacy checkbox
-hides titles and the AI nickname; private access tokens and emails are never drawn.
+Newly generated annual snapshots include early discoveries and earned badges.
+The web edition adds guess-before-reveal questions and a downloadable PNG
+player card. Private access tokens and emails are never drawn on the card.
 
 Enable **AI → Write annual Wrapped nicknames and blurbs** to
 use the configured model for personalized copy. Saved editions do not make AI
@@ -221,11 +220,8 @@ calls when opened.
 
 Generate/rebuild a year using the existing Wrapped demo/admin flow or
 `POST /api/wrapped/:year/generate`. Existing snapshots remain readable; rebuilding
-is required to add discoveries, awards, and badges to an older edition.
+is required to add discoveries and badges to an older edition.
 
 Early discoveries require at least three distinct viewers
 and a first play at least 14 days before the third viewer arrived, within recorded
-history. Awards preserve ties: Deep Cut counts exclusively watched titles,
-Trendsetter counts early discoveries, Comeback counts full inactive days between
-plays, and Streak Keeper uses consecutive active days. Counts describe plays,
-not necessarily completed watches. No rewatch award is inferred from play counts.
+history. Counts describe plays, not necessarily completed watches.
