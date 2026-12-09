@@ -8,10 +8,9 @@ const rows=[row(1,'2026-01-01','Severance'),row(2,'2026-01-02','Severance'),row(
 const snap:any=make(); enrichWrapped(snap,rows);
 assert.equal(snap.users[0].discoveries[0].breakoutDate,'2026-02-01');
 assert.equal(snap.users[2].discoveries.length,0);
-assert.deepEqual(snap.server.awards.find((a:any)=>a.title==='The Trendsetter').winners,['Viewer 1','Viewer 2']);
-assert.equal(snap.server.awards.find((a:any)=>a.title==='The Streak Keeper').winners.length,3);
 assert(snap.users[0].badges.includes('Ahead of the crowd'));
-const empty:any=make(); empty.users=[]; enrichWrapped(empty,[]); assert.deepEqual(empty.server.awards,[]);
+const empty:any=make(); empty.users=[]; enrichWrapped(empty,[]); assert.deepEqual(empty.users,[]);
+const noRows:any=make(); enrichWrapped(noRows,[]); assert.deepEqual(noRows.users[0].discoveries,[]);
 const near:any=make(); enrichWrapped(near,[row(1,'2026-01-01','Same'),row(2,'2026-01-02','Same'),row(3,'2026-01-14','Same')]); assert.equal(near.users[0].discoveries.length,0);
 const separate:any=make(); enrichWrapped(separate,[row(1,'2026-01-01','Same','a'),row(2,'2026-02-01','Same','b'),row(3,'2026-03-01','Same','c')]); assert.equal(separate.users[0].discoveries.length,0);
 console.log('Passed: early discovery threshold, ties, empty history, distinct title IDs, badges.');

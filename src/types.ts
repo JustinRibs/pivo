@@ -376,7 +376,6 @@ export interface WrappedUserStats {
 
 /** The server's year, shared by everyone. */
 export interface WrappedServerStats {
-  awards?: { title: string; winners: string[]; detail: string }[];
   plays: number;
   seconds: number;
   watched: string;

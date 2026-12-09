@@ -207,11 +207,6 @@ function render(d) {
   </section>` });
 
   const s = d.server;
-  for (const award of s.awards || []) cards.push({ at: 1, label: award.title, html: `<section class="card award-card">
-    <p class="eyebrow">The ${d.year} server awards</p><h2 class="mid" data-anim="1">${esc(award.title)}</h2>
-    <button type="button" class="wrapped-button" data-award aria-expanded="false">Open the envelope</button>
-    <div class="award-result" hidden><p class="award-winner">${award.winners.map(esc).join(' &amp; ')}</p><p class="lede">${esc(award.detail)}</p></div>
-  </section>` });
   cards.push({
     at: 1,
     label: 'Everyone',
@@ -231,7 +226,6 @@ function render(d) {
   cards.push({ at: 1, label: 'Your collectible', html: `<section class="card collectible-section">
     <p class="eyebrow">The closing credits / yours to keep</p><h2 class="mid">Your player card.</h2>
     <canvas id="player-card" width="1500" height="2100" role="img" aria-label="Your downloadable Wrapped trading card"></canvas>
-    <label class="privacy-toggle"><input type="checkbox" id="hide-titles"> Hide titles and AI nickname on my card</label>
     <button type="button" class="wrapped-button" id="download-card">Download PNG</button><p class="download-status" role="status"></p>
   </section>` });
 
@@ -456,21 +450,16 @@ function wireExtras(d) {
     card.querySelector('.quiz-feedback').textContent = button.dataset.guess === 'true' ? 'You know yourself. Nailed it.' : 'Plot twist! Here’s what the history says.';
     card.querySelector('.quiz-answer').hidden = false;
   }));
-  deck.querySelectorAll('[data-award]').forEach(button => button.addEventListener('click', () => {
-    button.setAttribute('aria-expanded','true'); button.textContent = 'The envelope is open'; button.disabled = true;
-    const result = button.nextElementSibling; result.hidden = false; result.setAttribute('role','status');
-  }));
   const canvas = document.getElementById('player-card');
-  const hide = document.getElementById('hide-titles');
   let banner;
   const image = new Image();
   const bannerReady = new Promise(resolve => {
     image.onload = () => { banner = image; draw(); resolve(); };
     image.onerror = () => resolve();
   });
-  const draw = () => drawPlayerCard(canvas, d, hide.checked, banner);
+  const draw = () => drawPlayerCard(canvas, d, banner);
   image.src = '/wrapped-banner.png';
-  hide.addEventListener('change', draw); draw();
+  draw();
   document.fonts.ready.then(draw);
   document.getElementById('download-card').addEventListener('click', async () => {
     await Promise.all([bannerReady, document.fonts.ready]);
@@ -486,7 +475,7 @@ function wireExtras(d) {
   });
 }
 
-function drawPlayerCard(canvas, d, hideTitles, banner) {
+function drawPlayerCard(canvas, d, banner) {
   const ctx = canvas.getContext('2d');
   const v = d.viewer;
   const cream='#f5eedc', navy='#18354c', red='#b83b32', muted='#6b716c';
@@ -557,7 +546,7 @@ function drawPlayerCard(canvas, d, hideTitles, banner) {
   stats.forEach(([value,label],i)=>{const x=78+i*286;text(value,x+136,1003,38,navy,262,'Georgia',700,'center');text(label,x+136,1036,15,muted,262,'Arial',700,'center');if(i<2)rule(x+279,962,x+279,1051,'#a4aaa0',1);});
   rule(78,1065,922,1065,navy,2);
   text('SIGNATURE WATCH',80,1101,15,red,700,'Arial',700);
-  text(hideTitles?'Kept in the clubhouse':(v.topShows?.[0]?.title||v.topMovies?.[0]?.title||'A season of discovery'),80,1147,34,navy,840,'Georgia',700);
+  text((v.topShows?.[0]?.title||v.topMovies?.[0]?.title||'A season of discovery'),80,1147,34,navy,840,'Georgia',700);
   const badges=(v.badges||[]).slice(0,3);
   text('SEASON HONORS',80,1194,15,red,700,'Arial',700);
   text(badges.length?badges.join('  /  '):'A place in the collection.',80,1228,22,navy,840,'Georgia',400);
